@@ -1,4 +1,8 @@
-# SpiralGalaxy
+<p align="center">
+  <img src="docs/assets/spiral-galaxy-logo.png" alt="SpiralGalaxy" width="640" />
+</p>
+
+<h1 align="center">SpiralGalaxy</h1>
 
 **SpiralGalaxy** is a long-term open-source platform for turning retired mobile hardware across vendors and SoCs into hardened, fail-closed, headless native **Debian ARM64** micro-servers — running directly on mainline Linux with cryptographic rootfs verification, kernel-enforced storage write boundaries, sustained power management, and autonomous cold boots (no Android userland, no containers).
 
