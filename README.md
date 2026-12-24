@@ -53,47 +53,57 @@ Samsung sboot.bin (stock bootloader, unmodified)
 
 Five real-silicon issues were isolated and fixed during SM-G955N bring-up (see [docs/G955N-R25-QUALIFICATION-20261224.md](docs/G955N-R25-QUALIFICATION-20261224.md)):
 
-1. **MAX77865 ~80 s charger watchdog (`R23`)**: `sboot` leaves `MAX77865_WDTEN` (`CHG_CNFG_00` `0xB7` `BIT(4)`) enabled. Without periodic `WDTCLR` (`CHG_CNFG_06` `0xBD` `BIT(0)`), wired charging stops permanently after ~80 s. Fixed cleanly in [`kernel/patches/g955n-max77865-input.c`](kernel/patches/g955n-max77865-input.c) without modifying charge limits or protection thresholds.
+1. **MAX77865 ~80 s charger watchdog (`R23`)**: `sboot` leaves `MAX77865_WDTEN` (`CHG_CNFG_00` `0xB7` `BIT(4)`) enabled. Without periodic `WDTCLR` (`CHG_CNFG_06` `0xBD` `BIT(0)`), wired charging stops permanently after ~80 s. Fixed cleanly in [`devices/samsung/sm-g955n/kernel/patches/g955n-max77865-input.c`](devices/samsung/sm-g955n/kernel/patches/g955n-max77865-input.c) without modifying charge limits or protection thresholds.
 2. **Samsung `sboot.bin` sparse header format (`R23`)**: Stock `sboot.bin` hardcodes 32-byte file headers and 16-byte chunk headers (`fhs=32, chs=16`), rejecting AOSP `img2simg` (`fhs=28, chs=12`) on Odin Slice 4 (`120 MiB`). Solved with [`tools/sboot_sparse.py`](tools/sboot_sparse.py) (`RAW` + `DONT_CARE`, forced 100% `RAW` prefix across the `SPGROOT1` hashed span).
 3. **UFS `PWM_G1` bottleneck (`R24`)**: Applying pinned TurboCE UFS HS-B + Hibern8/shutdown/suspend-isolation patches (`0062`, `0064`, `0065`, `0068`, `0069`, `0093`, `0105`) with `ufs_exynos.exynos8895_hs_trial=1` accelerated 768 MiB verification >700×.
 4. **TZASC `secure_camera` SError (`R24b`)**: Unreserved `0xd0000000` (20 MiB) triggered an asynchronous ARM64 SError (`ESR 0xbe000000`) once page cache crossed Bank 1. Resolved by adding `no-map` reservations for `0xd0000000` and `0xe0000000` (25 MiB), enabling the upper 2 GiB DRAM bank, and adding `POSIX_FADV_DONTNEED` per 64 MiB chunk in [`verifiers/verify-sealed-root.c`](verifiers/verify-sealed-root.c).
-5. **Wi-Fi PCIe 32-bit DMA with 4 GiB RAM (`R25`)**: Enabling the upper 2 GiB bank at `0x880000000` without `CONFIG_ZONE_DMA32=y` placed `arm64_dma_phys_limit` above 4 GiB, causing `brcmfmac` host data frames to fail while BCM4361 hardware `ndoe` still replied to IPv6 NDP. Fixed by enabling `CONFIG_ZONE_DMA32=y` in [`kernel/configs/sm-g955n-r25.fragment`](kernel/configs/sm-g955n-r25.fragment).
+5. **Wi-Fi PCIe 32-bit DMA with 4 GiB RAM (`R25`)**: Enabling the upper 2 GiB bank at `0x880000000` without `CONFIG_ZONE_DMA32=y` placed `arm64_dma_phys_limit` above 4 GiB, causing `brcmfmac` host data frames to fail while BCM4361 hardware `ndoe` still replied to IPv6 NDP. Fixed by enabling `CONFIG_ZONE_DMA32=y` in [`devices/samsung/sm-g955n/kernel/configs/sm-g955n-r25.fragment`](devices/samsung/sm-g955n/kernel/configs/sm-g955n-r25.fragment).
 
 ---
 
-## Repository Layout
+## Multi-Device Extensible Architecture
 
-| Path | Description |
+SpiralGalaxy strictly separates **manufacturer-agnostic shared components** from **declarative per-device ports**:
+
+| Path | Role |
 |---|---|
-| [`crates/spiral-catalog/`](crates/spiral-catalog/) | Rust device-port catalog library (`15` unit tests) |
-| [`crates/spiral-arm64-smoke/`](crates/spiral-arm64-smoke/) | Minimal ARM64 hardware/VM identity smoke probe (`2` unit tests) |
-| [`catalog/`](catalog/) | Declarative device & manufacturer port definitions |
-| [`kernel/`](kernel/) | SM-G955N Linux 6.18 patches, config fragment, host C unit tests, and SHA-256-pinned upstream patch fetcher |
-| [`verifiers/`](verifiers/) | Static C Ed25519/SHA-256 verifiers (`SPGROOT1`, `SPGSSH01`, `SPGWIFI1`, `SPGRFS01`) and write-window toggle |
-| [`devices/sm-g955n/initramfs/`](devices/sm-g955n/initramfs/) | Sanitized early-userspace init, overlay/autostart scripts, forced-command health responder, and deterministic `cpio.gz` packer |
-| [`tools/`](tools/) | Samsung `sboot` sparse encoder (`sboot_sparse.py`), `boot.img` repacker (`pack_boot.py`), offline model gate (`model_gate.py`), read-only preflight observer, and B1–B3 collector |
-| [`tests/`](tests/) | Python unit tests (`model_gate`, `g955n-install-observe`, `sboot_sparse`) |
+| [`catalog/ports/<manufacturer>.json`](catalog/ports/) | Read-only manufacturer device inventory (`catalog-only`, `external-report`, `hardware-verified`) |
+| [`crates/spiral-catalog/`](crates/spiral-catalog/) | Vendor-agnostic Rust catalog & `PortProfile` schema validator + `spiral-write-window.h` / `spiral-device.conf` generator |
+| [`crates/spiral-cli/`](crates/spiral-cli/) | `spiralctl` CLI (`catalog list/lookup`, `port validate/generate-header/render-conf`) |
+| [`crates/spiral-arm64-smoke/`](crates/spiral-arm64-smoke/) | Generic ARM64 hardware/VM identity smoke probe (reads `/etc/spiral-device.conf` or CLI target flags) |
+| [`runtime/initramfs-common/`](runtime/initramfs-common/) | Shared hardened early-userspace init, partition audit, sealed rootfs mount, bounded overlay, and SSH supervisor driven by `/etc/spiral-device.conf` |
+| [`verifiers/`](verifiers/) | Static C Ed25519/SHA-256 verifiers (`SPGROOT1`, `SPGSSH01`, `SPGWIFI1`, `SPGRFS01`) and SCSI write-window toggle |
+| [`devices/<manufacturer>/<model>/`](devices/) | Per-device `port.json`, pinned upstream patch manifest, board patches, and kernel config fragment ([`devices/samsung/sm-g955n/`](devices/samsung/sm-g955n/), [`devices/samsung/sm-g950n/`](devices/samsung/sm-g950n/), [`devices/_template/`](devices/_template/)) |
+| [`tools/`](tools/) | Profile-driven host tools (`fetch_upstream_patches.py`, `sboot_sparse.py`, `pack_boot.py`, `collect-physical-boot.sh`, `model_gate.py`, preflight observer) |
+| [`tests/`](tests/) | Python unit tests (`model_gate`, `g955n-install-observe`, `sboot_sparse`, `device_ports`) |
 | [`docs/`](docs/) | Qualification reports, preflight decision cards, and architecture records |
+
+To port a new model (Exynos, Qualcomm, MediaTek, etc.) with **zero changes to shared Rust, C, or initramfs code**, follow [`devices/_template/README.md`](devices/_template/README.md).
 
 ---
 
 ## Quick Verification (No Phone Required)
 
-All host unit tests run offline on Linux or macOS without any physical handset attached:
+All host unit tests and profile checks run offline on Linux or macOS without any physical handset attached:
 
 ```bash
-# 1. Rust workspace tests (spiral-catalog + spiral-arm64-smoke)
-cargo test --workspace
+# 1. Rust formatting & workspace tests (spiral-catalog + spiral-cli + spiral-arm64-smoke)
+cargo fmt --all -- --check
+cargo test --locked --workspace
 
-# 2. Python unit tests (model_gate, install observer, Samsung sboot sparse encoder)
+# 2. List catalog and validate all device port profiles via spiralctl
+cargo run --locked -p spiral-cli -- catalog list
+cargo run --locked -p spiral-cli -- port validate devices/samsung/sm-g955n/port.json
+
+# 3. Python unit tests (model_gate, install observer, sboot_sparse, device ports)
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 
-# 3. C host unit tests (MAX77865 WDT keepalive policy)
-cc -O2 -Wall -Wextra -Werror kernel/tests/test-wdt-keepalive.c -o /tmp/test-wdt-keepalive \
+# 4. C host unit tests (MAX77865 WDT keepalive policy)
+cc -O2 -Wall -Wextra -Werror devices/samsung/sm-g955n/kernel/tests/test-wdt-keepalive.c -o /tmp/test-wdt-keepalive \
   && /tmp/test-wdt-keepalive && rm -f /tmp/test-wdt-keepalive
 ```
 
-For reproducible kernel & verifier builds, see [`kernel/README.md`](kernel/README.md) and [`verifiers/Makefile`](verifiers/Makefile).
+For reproducible kernel & verifier builds, see [`devices/samsung/sm-g955n/README.md`](devices/samsung/sm-g955n/README.md), [`runtime/README.md`](runtime/README.md), and [`verifiers/Makefile`](verifiers/Makefile).
 
 ---
 

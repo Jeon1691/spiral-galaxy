@@ -15,6 +15,7 @@ stale UFS blocks unwritten.
 
 import argparse
 import hashlib
+import json
 import os
 import struct
 import sys
@@ -197,6 +198,21 @@ def verify_sboot_sparse(
         return tblks * blk_sz, h.hexdigest()
 
 
+def storage_from_port_profile(profile_path: Path) -> Tuple[int, int, int]:
+    """Return (logical_block_size, raw_prefix_bytes, size_512b) from a device port.json."""
+    data = json.loads(profile_path.read_text(encoding="utf-8"))
+    storage = data["storage"]
+    if storage.get("sparse_format") != "samsung-sboot-32x16":
+        raise ValueError(
+            f"Port profile {profile_path} uses sparse_format={storage.get('sparse_format')!r}, "
+            "not 'samsung-sboot-32x16'"
+        )
+    blk = int(storage["logical_block_size"])
+    raw_prefix = int(storage["sealed_root_bytes"]) + int(storage["seal_area_bytes"])
+    max_sectors = int(storage["size_512b"])
+    return blk, raw_prefix, max_sectors
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -204,36 +220,49 @@ def main() -> int:
     enc = sub.add_parser("encode", help="Encode a raw image into Samsung sboot sparse format")
     enc.add_argument("input", type=Path)
     enc.add_argument("output", type=Path)
-    enc.add_argument("--block-size", type=int, default=DEFAULT_BLK_SZ)
-    enc.add_argument("--raw-prefix-bytes", type=int, default=0)
+    enc.add_argument("--port-profile", type=Path, help="Optional devices/<mfr>/<model>/port.json")
+    enc.add_argument("--block-size", type=int, default=None)
+    enc.add_argument("--raw-prefix-bytes", type=int, default=None)
     enc.add_argument("--max-raw-blocks", type=int, default=DEFAULT_MAX_RAW_BLKS)
 
     ver = sub.add_parser("verify", help="Verify a Samsung sboot sparse image and print expanded SHA-256")
     ver.add_argument("input", type=Path)
-    ver.add_argument("--raw-prefix-bytes", type=int, default=0)
-    ver.add_argument("--max-partition-512b-sectors", type=int, default=0)
+    ver.add_argument("--port-profile", type=Path, help="Optional devices/<mfr>/<model>/port.json")
+    ver.add_argument("--raw-prefix-bytes", type=int, default=None)
+    ver.add_argument("--max-partition-512b-sectors", type=int, default=None)
 
     args = ap.parse_args()
+    prof_blk, prof_prefix, prof_sectors = (
+        storage_from_port_profile(args.port_profile) if args.port_profile else (DEFAULT_BLK_SZ, 0, 0)
+    )
     if args.cmd == "encode":
+        blk_sz = prof_blk if args.block_size is None else args.block_size
+        raw_prefix = prof_prefix if args.raw_prefix_bytes is None else args.raw_prefix_bytes
         chunks, nbytes = encode_sboot_sparse(
             args.input,
             args.output,
-            blk_sz=args.block_size,
-            raw_prefix_bytes=args.raw_prefix_bytes,
+            blk_sz=blk_sz,
+            raw_prefix_bytes=raw_prefix,
             max_raw_blks=args.max_raw_blocks,
         )
         exp_bytes, exp_sha = verify_sboot_sparse(
-            args.output, expected_raw_prefix_bytes=args.raw_prefix_bytes
+            args.output,
+            expected_raw_prefix_bytes=raw_prefix,
+            max_partition_512b_sectors=prof_sectors,
         )
         print(
             f"SBOOT_SPARSE_OK chunks={chunks} sparse_bytes={nbytes} "
             f"expanded_bytes={exp_bytes} expanded_sha256={exp_sha}"
         )
     else:
+        raw_prefix = prof_prefix if args.raw_prefix_bytes is None else args.raw_prefix_bytes
+        max_sectors = (
+            prof_sectors if args.max_partition_512b_sectors is None else args.max_partition_512b_sectors
+        )
         exp_bytes, exp_sha = verify_sboot_sparse(
             args.input,
-            expected_raw_prefix_bytes=args.raw_prefix_bytes,
-            max_partition_512b_sectors=args.max_partition_512b_sectors,
+            expected_raw_prefix_bytes=raw_prefix,
+            max_partition_512b_sectors=max_sectors,
         )
         print(f"SBOOT_SPARSE_VERIFY_OK expanded_bytes={exp_bytes} expanded_sha256={exp_sha}")
     return 0

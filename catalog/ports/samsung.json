@@ -24,6 +24,25 @@
     {
       "id": {
         "manufacturer": "samsung",
+        "model": "SM-G955N",
+        "market": "KR"
+      },
+      "family": "galaxy-s8-plus",
+      "soc": "exynos8895",
+      "arch": "aarch64",
+      "native_debian": {
+        "level": "hardware-verified",
+        "sources": [
+          "https://github.com/TurboCE/galaxy-s8plus-ubuntu"
+        ]
+      },
+      "identity_sources": [
+        "https://www.samsung.com/sec/support/model/SM-G955NZBASKO/"
+      ]
+    },
+    {
+      "id": {
+        "manufacturer": "samsung",
         "model": "SM-G988N",
         "market": "KR"
       },

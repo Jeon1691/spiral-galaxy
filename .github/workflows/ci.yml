@@ -16,28 +16,45 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
 
       - name: Run Rust workspace tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
+
+      - name: Validate all registered device port profiles with spiralctl
+        run: |
+          cargo run --locked -p spiral-cli -- catalog list
+          for port in devices/*/*/port.json; do
+            cargo run --locked -p spiral-cli -- port validate "$port"
+          done
 
       - name: Run Python unit tests
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 
-      - name: Run MAX77865 WDT keepalive C host unit test
+      - name: Run device kernel C host unit tests
         run: |
-          cc -O2 -Wall -Wextra -Werror kernel/tests/test-wdt-keepalive.c -o /tmp/test-wdt-keepalive
-          /tmp/test-wdt-keepalive
-          rm -f /tmp/test-wdt-keepalive
+          for test_c in devices/*/*/kernel/tests/*.c; do
+            bin="/tmp/$(basename "$test_c" .c)"
+            cc -O2 -Wall -Wextra -Werror "$test_c" -o "$bin"
+            "$bin"
+            rm -f "$bin"
+          done
 
       - name: Syntax-check shell scripts and Python tools
         run: |
-          for f in devices/sm-g955n/initramfs/init devices/sm-g955n/initramfs/usr/bin/spiral-*; do
+          for f in runtime/initramfs-common/init runtime/initramfs-common/usr/bin/spiral-*; do
             sh -n "$f"
           done
-          for f in kernel/fetch-upstream-patches.sh tools/collect-physical-boot.sh tools/g955n-check-install-readiness.sh tools/g955n-restore-ram.sh tools/g955n-usb.sh tools/validate-vm.sh; do
+          for f in tools/collect-physical-boot.sh tools/g955n-check-install-readiness.sh tools/g955n-restore-ram.sh tools/g955n-usb.sh tools/validate-vm.sh; do
             bash -n "$f"
           done
-          python3 -m py_compile tools/sboot_sparse.py tools/pack_boot.py tools/model_gate.py tools/g955n-install-observe.py devices/sm-g955n/initramfs/make-initramfs.py
+          python3 -m py_compile \
+            tools/fetch_upstream_patches.py tools/sboot_sparse.py tools/pack_boot.py \
+            tools/model_gate.py tools/g955n-install-observe.py runtime/initramfs-common/make-initramfs.py
 
       - name: Compile-check C verifiers against template public key
         run: |

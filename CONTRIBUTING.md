@@ -12,9 +12,11 @@ Contributions are welcome — especially new device catalog entries, hardware br
 ## Local Checks Before Opening a PR
 
 ```bash
-cargo test --workspace
+cargo fmt --all -- --check
+cargo test --locked --workspace
+cargo run --locked -p spiral-cli -- port validate devices/samsung/sm-g955n/port.json
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
-cc -O2 -Wall -Wextra -Werror kernel/tests/test-wdt-keepalive.c -o /tmp/test-wdt-keepalive && /tmp/test-wdt-keepalive && rm -f /tmp/test-wdt-keepalive
+cc -O2 -Wall -Wextra -Werror devices/samsung/sm-g955n/kernel/tests/test-wdt-keepalive.c -o /tmp/test-wdt-keepalive && /tmp/test-wdt-keepalive && rm -f /tmp/test-wdt-keepalive
 ```
 
-For adding new manufacturer or device definitions, see [`docs/DEVICE-PORT-STRUCTURE.md`](docs/DEVICE-PORT-STRUCTURE.md).
+For adding a new device port without touching shared code, start from [`devices/_template/README.md`](devices/_template/README.md) and [`docs/DEVICE-PORT-STRUCTURE.md`](docs/DEVICE-PORT-STRUCTURE.md).

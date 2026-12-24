@@ -296,3 +296,73 @@ fn directory_errors_identify_file_and_failed_rule() {
         path: found, error
     } if found == path && matches!(*error, Error::Json(_))));
 }
+
+#[test]
+fn validates_real_sm_g955n_port_profile_and_matches_committed_header() {
+    use spiral_catalog::{PortProfile, PortStatus};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog = Catalog::from_directory(&root.join("catalog/ports")).unwrap();
+    let g955n = catalog.exact(&id("samsung", "SM-G955N", "KR")).unwrap();
+    assert_eq!(g955n.native_debian.level, EvidenceLevel::HardwareVerified);
+
+    let profile = PortProfile::from_file(&root.join("devices/samsung/sm-g955n/port.json")).unwrap();
+    assert_eq!(profile.status, PortStatus::HardwareVerified);
+    profile.validate_against_catalog(&catalog).unwrap();
+    assert_eq!(profile.write_window_sectors(), (12053504, 12577792));
+
+    let committed_header = std::fs::read_to_string(
+        root.join("devices/samsung/sm-g955n/kernel/patches/spiral-write-window.h"),
+    )
+    .unwrap();
+    assert_eq!(profile.render_write_window_header(), committed_header);
+
+    let conf = profile
+        .render_device_conf("00000000-0000-4000-8000-000000000001")
+        .unwrap();
+    assert!(conf.contains("SPIRAL_DEVICE_MODEL='SM-G955N'"));
+    assert!(conf.contains("SPIRAL_STORAGE_BUS='11120000.ufs'"));
+    assert!(conf.contains("SPIRAL_WLAN_MODULES='pcie-exynos8895 brcmfmac'"));
+}
+
+#[test]
+fn validates_template_port_profile_and_rejects_unsafe_port_mutations() {
+    use spiral_catalog::PortProfile;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let template_raw =
+        std::fs::read_to_string(root.join("devices/_template/port.example.json")).unwrap();
+    let template = PortProfile::parse(&template_raw).unwrap();
+    assert_eq!(template.id.manufacturer, "example-labs");
+
+    // 1. Overlapping writable window into sealed rootfs+seal must fail closed
+    let mut bad_overlap: serde_json::Value = serde_json::from_str(&template_raw).unwrap();
+    *bad_overlap
+        .pointer_mut("/storage/writable_offset_bytes")
+        .unwrap() = serde_json::json!(4096);
+    assert!(PortProfile::parse(&bad_overlap.to_string()).is_err());
+
+    // 2. Writable window exceeding partition size must fail closed
+    let mut bad_overflow: serde_json::Value = serde_json::from_str(&template_raw).unwrap();
+    *bad_overflow
+        .pointer_mut("/storage/writable_length_bytes")
+        .unwrap() = serde_json::json!(999_999_999_999_u64);
+    assert!(PortProfile::parse(&bad_overflow.to_string()).is_err());
+
+    // 3. Disabling stock backup requirement must fail closed
+    let mut bad_backup: serde_json::Value = serde_json::from_str(&template_raw).unwrap();
+    *bad_backup
+        .pointer_mut("/recovery/stock_backup_required")
+        .unwrap() = serde_json::json!(false);
+    assert!(PortProfile::parse(&bad_backup.to_string()).is_err());
+
+    // 4. Promoting an unverified catalog device (SM-G950N external-report) to hardware-verified must fail closed
+    let catalog = Catalog::from_directory(&root.join("catalog/ports")).unwrap();
+    let mut fake_verified: serde_json::Value = serde_json::from_str(&template_raw).unwrap();
+    *fake_verified.pointer_mut("/id/manufacturer").unwrap() = serde_json::json!("samsung");
+    *fake_verified.pointer_mut("/id/model").unwrap() = serde_json::json!("SM-G950N");
+    *fake_verified.pointer_mut("/id/market").unwrap() = serde_json::json!("KR");
+    *fake_verified.pointer_mut("/status").unwrap() = serde_json::json!("hardware-verified");
+    let fake_profile = PortProfile::parse(&fake_verified.to_string()).unwrap();
+    assert!(fake_profile.validate_against_catalog(&catalog).is_err());
+}

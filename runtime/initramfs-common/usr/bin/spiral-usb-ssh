@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+export PATH=/usr/sbin:/usr/bin:/bin
+[ -r /etc/spiral-device.conf ] || exit 63
+. /etc/spiral-device.conf
+[ -d /sys/class/net/usb0 ] || exit 2
+[ -r /proc/self/status ] || mount -t proc -o ro,nosuid,nodev,noexec proc /proc
+busybox ip link set usb0 up
+busybox ip -6 addr show dev usb0 | busybox grep -q "${SPIRAL_USB_IPV6}/" ||
+    busybox ip -6 addr add "${SPIRAL_USB_IPV6}/64" dev usb0
+umask 077
+busybox chown -R 10001:10001 /home/spiral
+[ -s /run/host-ed25519 ] && [ -s /run/ssh-host.pub ]
+sleep 2
+exec dropbear -F -E -w -s -j -k -T 3 -p "[${SPIRAL_USB_IPV6}%usb0]:${SPIRAL_SSH_PORT}" -P /run/dropbear.pid -r /run/host-ed25519

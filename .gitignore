@@ -3,7 +3,7 @@
 /sources/
 /evidence/
 /g955n-one-install-20261217/
-/kernel/upstream-cache/
+**/upstream-cache/
 
 # Build outputs
 /target/

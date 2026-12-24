@@ -1,9 +1,16 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 set -eu
 export PATH=/usr/bin:/bin
 echo 'SPIRALGALAXY_EARLY_USERSPACE'
 . /etc/os-release
 printf 'DEBIAN=%s ARCH=%s\n' "$VERSION_ID" "$(uname -m)"
+if [ ! -r /etc/spiral-device.conf ]; then
+  echo 'SPIRALGALAXY_DEVICE_CONF_MISSING'
+  echo 'NO_STORAGE_WRITES'
+  while :; do sleep 60; done
+fi
+. /etc/spiral-device.conf
 usb_control=/run/spiral-usb-control
 # Establish a private writable mount first; the public sysfs view stays read-only.
 busybox mkdir -m 0700 "$usb_control"
@@ -15,10 +22,10 @@ model=
 if [ -r /sys/firmware/devicetree/base/model ]; then
   IFS= read -r model < /sys/firmware/devicetree/base/model || :
 fi
-if [ "$model" = 'Samsung Galaxy S8+ (SM-G955N)' ] &&
+if [ "$model" = "$SPIRAL_DT_MODEL" ] &&
    [ -r /sys/firmware/devicetree/base/compatible ] &&
-   printf 'samsung,dream2lteks\000samsung,exynos8895\000' | cmp -s - /sys/firmware/devicetree/base/compatible; then
-  echo 'G955N_MODEL_TREE_MATCH_ONLY'
+   printf '%b' "$SPIRAL_DT_COMPAT_OCTAL" | cmp -s - /sys/firmware/devicetree/base/compatible; then
+  printf 'SPIRAL_DEVICE_TREE_MATCH=%s\n' "$SPIRAL_DEVICE_MODEL"
   echo 'NO_STORAGE_WRITES'
   mount -t proc -o nosuid,nodev,noexec proc /proc
   for x in all default; do

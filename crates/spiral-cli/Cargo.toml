@@ -1,0 +1,14 @@
+[package]
+name = "spiral-cli"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-only"
+description = "Manufacturer-agnostic CLI for inspecting SpiralGalaxy catalogs and validating device port profiles"
+publish = false
+
+[[bin]]
+name = "spiralctl"
+path = "src/main.rs"
+
+[dependencies]
+spiral-catalog = { path = "../spiral-catalog" }

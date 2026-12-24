@@ -7,7 +7,7 @@ This directory documents how to reproduce the `6.18.0-spiral-g955n-r25` kernel a
 All upstream Exynos 8895 / SM-G955N bring-up patches are pinned to commit `f8f41b82f71be8c7d7ef920f31ea89f9426d35b1` of [TurboCE/galaxy-s8plus-ubuntu](https://github.com/TurboCE/galaxy-s8plus-ubuntu) (`GPL-2.0-only`) and verified against exact SHA-256 digests in [`UPSTREAM-PATCHES.json`](UPSTREAM-PATCHES.json):
 
 ```bash
-./kernel/fetch-upstream-patches.sh
+python3 tools/fetch_upstream_patches.py --manifest devices/samsung/sm-g955n/kernel/UPSTREAM-PATCHES.json
 ```
 
 ## 2. Apply SpiralGalaxy Patches
@@ -30,5 +30,5 @@ Starting from mainline **Linux 6.18**:
 Run the MAX77865 WDT keepalive policy unit test on any Linux/macOS host:
 
 ```bash
-cc -O2 -Wall -Wextra -Werror kernel/tests/test-wdt-keepalive.c -o /tmp/test-wdt-keepalive && /tmp/test-wdt-keepalive
+cc -O2 -Wall -Wextra -Werror devices/samsung/sm-g955n/kernel/tests/test-wdt-keepalive.c -o /tmp/test-wdt-keepalive && /tmp/test-wdt-keepalive
 ```

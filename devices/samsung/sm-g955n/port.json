@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "id": {
+    "manufacturer": "samsung",
+    "model": "SM-G955N",
+    "market": "KR"
+  },
+  "status": "hardware-verified",
+  "devicetree": {
+    "model": "Samsung Galaxy S8+ (SM-G955N)",
+    "compatible": [
+      "samsung,dream2lteks",
+      "samsung,exynos8895"
+    ]
+  },
+  "boot": {
+    "format": "android-samsung-dtbh",
+    "kernel_base": "6.18",
+    "localversion_prefix": "-spiral-g955n",
+    "bootargs_extra": [
+      "console=tty0",
+      "fbcon=font:TER16x32",
+      "clk_ignore_unused",
+      "ufs_exynos.exynos8895_hs_trial=1"
+    ]
+  },
+  "storage": {
+    "partition_name": "USERDATA",
+    "device_node": "/dev/sda24",
+    "bus_device": "11120000.ufs",
+    "start_512b": 9956352,
+    "size_512b": 239894528,
+    "logical_block_size": 4096,
+    "sealed_root_bytes": 805306368,
+    "seal_area_bytes": 4096,
+    "writable_offset_bytes": 1073741824,
+    "writable_length_bytes": 268435456,
+    "sparse_format": "samsung-sboot-32x16"
+  },
+  "network": {
+    "ssh_port": 2222,
+    "host_alias": "spiral-g955n-r10",
+    "wifi_link_local_ipv6": "fe80::53:47ff:fe95:5010",
+    "usb_link_local_ipv6": "fe80::53:47ff:fe95:5002",
+    "wlan_modules": [
+      "pcie-exynos8895",
+      "brcmfmac"
+    ]
+  },
+  "power": {
+    "min_preflight_capacity_pct": 50,
+    "charger_driver": "max77865",
+    "wdt_keepalive": true
+  },
+  "recovery": {
+    "mode": "Samsung Download Mode (Odin/LOKE)",
+    "usb_vid_pid": "04e8:685d",
+    "stock_backup_required": true
+  },
+  "qualification_doc": "docs/G955N-R25-QUALIFICATION-20261224.md"
+}

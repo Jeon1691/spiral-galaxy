@@ -1,6 +1,10 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 set -eu
 export PATH=/usr/sbin:/usr/bin:/bin
+SPIRAL_USB_IPV6='fe80::53:47ff:fe95:5002'
+SPIRAL_SSH_PORT='2222'
+[ -r /etc/spiral-device.conf ] && . /etc/spiral-device.conf
 uid=$(busybox id -u)
 [ "$uid" = 10001 ] || { printf 'ERR NONROOT_REQUIRED\n'; exit 77; }
 boot_mode() {
@@ -82,14 +86,17 @@ case "${SSH_ORIGINAL_COMMAND:-status}" in
       done
     done
     for kind in wired wireless; do
-      d=/sys/class/power_supply/max77865-$kind
-      for a in online status; do
-        if [ -r "$d/$a" ] && IFS= read -r val 2>/dev/null <"$d/$a"; then
-          printf 'POWER_%s_%s=%s\n' "$kind" "$a" "$val"
-        fi
+      for d in /sys/class/power_supply/*-"$kind"; do
+        [ -d "$d" ] || continue
+        for a in online status; do
+          if [ -r "$d/$a" ] && IFS= read -r val 2>/dev/null <"$d/$a"; then
+            printf 'POWER_%s_%s=%s\n' "$kind" "$a" "$val"
+          fi
+        done
+        break
       done
     done
-    for c in /sys/bus/i2c/devices/*-0069; do
+    for c in /sys/bus/i2c/devices/*; do
       [ -r "$c/chg_details_raw" ] || continue
       for a in chg_details_raw chg_cnfg00_raw wdt_kicks; do
         if [ -r "$c/$a" ] && IFS= read -r val 2>/dev/null <"$c/$a"; then
@@ -105,8 +112,8 @@ case "${SSH_ORIGINAL_COMMAND:-status}" in
     IFS=' ' read -r peer peer_port local local_port <<END
 ${SSH_CONNECTION:-}
 END
-    case "$local" in fe80::53:47ff:fe95:5002|fe80::53:47ff:fe95:5002%usb0) ;; *) exit 77;; esac
-    [ "$local_port" = 2222 ] || exit 77
+    case "$local" in "${SPIRAL_USB_IPV6}"|"${SPIRAL_USB_IPV6}%usb0") ;; *) exit 77;; esac
+    [ "$local_port" = "$SPIRAL_SSH_PORT" ] || exit 77
     if [ "$SSH_ORIGINAL_COMMAND" = release-upload ]; then exec /usr/bin/spiral-inbox release-upload; fi
     if [ -r /run/spiral-diag/release ]; then busybox cat /run/spiral-diag/release; else printf 'SUPERVISOR_PENDING\n'; fi
     ;;

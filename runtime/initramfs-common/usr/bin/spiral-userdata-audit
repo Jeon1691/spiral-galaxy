@@ -1,6 +1,9 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 set -eu
 export PATH=/usr/sbin:/usr/bin:/bin
+[ -r /etc/spiral-device.conf ] || exit 63
+. /etc/spiral-device.conf
 root=/sys/class/block
 # A fixture may be supplied only by the offline test harness. SSH always calls without args.
 case "$#" in
@@ -9,20 +12,20 @@ case "$#" in
  *) exit 64;;
 esac
 found=0; candidate=
-for node in "$root"/sd[a-z][0-9]*; do
+for node in "$root"/sd[a-z][0-9]* "$root"/mmcblk[0-9]*p[0-9]*; do
     [ -r "$node/uevent" ] || continue
-    busybox grep -qx 'PARTNAME=USERDATA' "$node/uevent" || continue
+    busybox grep -qx "PARTNAME=${SPIRAL_PART_NAME}" "$node/uevent" || continue
     found=$((found+1))
     candidate=$node
 done
 [ "$found" -eq 1 ] || { printf 'USERDATA_AUDIT_REJECTED MATCHES=%s\n' "$found"; exit 65; }
 actual=$(busybox readlink -f "$candidate")
-case "$actual" in */11120000.ufs/*/block/sd[a-z]/sd[a-z][0-9]*) ;; *) echo 'USERDATA_AUDIT_REJECTED WRONG_BUS'; exit 66;; esac
+case "$actual" in */"${SPIRAL_STORAGE_BUS}"/*/block/*/*) ;; *) echo 'USERDATA_AUDIT_REJECTED WRONG_BUS'; exit 66;; esac
 name=${actual##*/}
 parentdir=${actual%/*}
 parent=${parentdir##*/}
 busybox grep -qx 'DEVTYPE=partition' "$candidate/uevent" || exit 67
-test "$parent" = "${name%%[0-9]*}" || exit 67
+case "$name" in "${parent}"*) ;; *) exit 67;; esac
 IFS= read -r ro <"$candidate/ro"
 IFS= read -r pro <"$parentdir/ro"
 IFS= read -r start <"$candidate/start"

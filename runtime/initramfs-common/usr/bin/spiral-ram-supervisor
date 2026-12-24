@@ -1,7 +1,10 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 set -eu
 export PATH=/usr/sbin:/usr/bin:/bin
 umask 077
+[ -r /etc/spiral-device.conf ] || exit 63
+. /etc/spiral-device.conf
 inbox=/run/spiral-inbox
 private=/run/spiral-private
 busybox mkdir -p "$inbox" "$private" /run/spiral-diag
@@ -16,8 +19,9 @@ setup_wifi() (
     case "$psk" in ''|*[!0-9a-f]*) exit 65;; esac
     [ "${#ssid}" -ge 2 ] && [ "${#ssid}" -le 64 ] && [ $((${#ssid}%2)) -eq 0 ] && [ "${#psk}" -eq 64 ] || exit 65
     report wifi WIFI_LOADING_DRIVERS
-    busybox modprobe pcie-exynos8895 || exit 71
-    busybox modprobe brcmfmac || exit 72
+    for mod in $SPIRAL_WLAN_MODULES; do
+        busybox modprobe "$mod" || exit 71
+    done
     n=0
     while [ ! -d /sys/class/net/wlan0 ]; do n=$((n+1)); [ "$n" -lt 25 ] || exit 73; sleep 1; done
     busybox ip link set wlan0 up || exit 74
@@ -29,10 +33,10 @@ setup_wifi() (
     while ! wpa_cli -p "$private/wpa" -i wlan0 status | busybox grep -qx 'wpa_state=COMPLETED'; do
         n=$((n+1)); [ "$n" -lt 35 ] || exit 77; sleep 1
     done
-    busybox ip -6 addr add fe80::53:47ff:fe95:5010/64 dev wlan0 || exit 78
+    busybox ip -6 addr add "${SPIRAL_WIFI_IPV6}/64" dev wlan0 || exit 78
     sleep 2
-    dropbear -w -s -j -k -T 3 -p '[fe80::53:47ff:fe95:5010%wlan0]:2222' -P "$private/dropbear-wlan.pid" -r /run/host-ed25519 || exit 79
-    report wifi 'WIFI_CONNECTED LINK_LOCAL_ONLY fe80::53:47ff:fe95:5010'
+    dropbear -w -s -j -k -T 3 -p "[${SPIRAL_WIFI_IPV6}%wlan0]:${SPIRAL_SSH_PORT}" -P "$private/dropbear-wlan.pid" -r /run/host-ed25519 || exit 79
+    report wifi "WIFI_CONNECTED LINK_LOCAL_ONLY ${SPIRAL_WIFI_IPV6}"
 )
 setup_rootfs() (
     set -eu

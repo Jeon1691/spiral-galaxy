@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "id": {
+    "manufacturer": "example-labs",
+    "model": "EXAMPLE-100",
+    "market": "GLOBAL"
+  },
+  "status": "draft",
+  "devicetree": {
+    "model": "Example Labs Device (EXAMPLE-100)",
+    "compatible": [
+      "example,board100",
+      "example,soc1"
+    ]
+  },
+  "boot": {
+    "format": "android-boot",
+    "kernel_base": "6.18",
+    "localversion_prefix": "-spiral-example100",
+    "bootargs_extra": [
+      "console=tty0",
+      "clk_ignore_unused"
+    ]
+  },
+  "storage": {
+    "partition_name": "USERDATA",
+    "device_node": "/dev/sda24",
+    "bus_device": "10000000.ufs",
+    "start_512b": 10000000,
+    "size_512b": 100000000,
+    "logical_block_size": 4096,
+    "sealed_root_bytes": 805306368,
+    "seal_area_bytes": 4096,
+    "writable_offset_bytes": 1073741824,
+    "writable_length_bytes": 268435456,
+    "sparse_format": "aosp-28x12"
+  },
+  "network": {
+    "ssh_port": 2222,
+    "host_alias": "spiral-example100",
+    "wifi_link_local_ipv6": "fe80::53:47ff:fe95:5010",
+    "usb_link_local_ipv6": "fe80::53:47ff:fe95:5002",
+    "wlan_modules": []
+  },
+  "power": {
+    "min_preflight_capacity_pct": 50,
+    "charger_driver": "generic",
+    "wdt_keepalive": false
+  },
+  "recovery": {
+    "mode": "Fastboot / Vendor Download Mode",
+    "usb_vid_pid": "18d1:d00d",
+    "stock_backup_required": true
+  },
+  "qualification_doc": null
+}

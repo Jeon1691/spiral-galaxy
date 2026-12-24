@@ -1,5 +1,8 @@
 //! Offline inventory only. Recognition is not boot, recovery or install approval.
 
+pub mod port;
+pub use port::{BootFormat, PortProfile, PortStatus, SparseFormat};
+
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -20,6 +23,7 @@ pub struct DeviceId {
 pub enum EvidenceLevel {
     CatalogOnly,
     ExternalReport,
+    HardwareVerified,
 }
 
 #[derive(Debug, Deserialize)]
@@ -189,7 +193,7 @@ impl Catalog {
                 (
                     match entry.native_debian.level {
                         EvidenceLevel::CatalogOnly => entry.native_debian.sources.is_empty(),
-                        EvidenceLevel::ExternalReport => {
+                        EvidenceLevel::ExternalReport | EvidenceLevel::HardwareVerified => {
                             !entry.native_debian.sources.is_empty()
                                 && entry.native_debian.sources.iter().all(|s| source_ref(s))
                         }
@@ -220,16 +224,34 @@ impl Catalog {
     pub fn exact(&self, id: &DeviceId) -> Option<&Device> {
         self.records.get(id)
     }
+
+    /// Returns all registered devices in deterministic sorted order.
+    pub fn list(&self) -> Vec<&Device> {
+        let mut out: Vec<&Device> = self.records.values().collect();
+        out.sort_by(|a, b| {
+            (
+                a.id.manufacturer.as_str(),
+                a.id.market.as_str(),
+                a.id.model.as_str(),
+            )
+                .cmp(&(
+                    b.id.manufacturer.as_str(),
+                    b.id.market.as_str(),
+                    b.id.model.as_str(),
+                ))
+        });
+        out
+    }
 }
 
-fn slug(value: &str) -> bool {
+pub(crate) fn slug(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-fn identity_part(value: &str) -> bool {
+pub(crate) fn identity_part(value: &str) -> bool {
     !value.is_empty()
         && value.bytes().all(|byte| {
             byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_'
