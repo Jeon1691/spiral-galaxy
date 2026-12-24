@@ -3,6 +3,7 @@ name = "spiral-catalog"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-2.0-only"
+description = "Vendor-agnostic device catalog, declarative port profile schema, and fail-closed code generator for SpiralGalaxy"
 publish = false
 
 [dependencies]
