@@ -48,6 +48,36 @@ class DevicePortsTests(unittest.TestCase):
         self.assertEqual(raw_prefix, 768 * 1024 * 1024 + 4096)
         self.assertEqual(max_sectors, 239894528)
 
+    def test_pack_boot_v2_repacks_header_and_preserves_dtb(self):
+        import struct
+        from tools.pack_boot import repack_boot
+
+        page = 4096
+        orig_kernel = b"K" * 5000
+        orig_ramdisk = b"R" * 1024
+        orig_dtb = b"\xd0\x0d\xfe\xed" + b"D" * 512
+        head = bytearray(page)
+        head[0:8] = b"ANDROID!"
+        struct.pack_into(
+            "<10I", head, 8,
+            len(orig_kernel), 0x8000, len(orig_ramdisk), 0x2000000,
+            0, 0, 0x100, page, 2, 0,
+        )
+        struct.pack_into("<IQ", head, 1648, len(orig_dtb), 0x1F00000)
+
+        def pad(b: bytes) -> bytes:
+            return b + bytes(-len(b) % page)
+
+        stock = bytes(head) + pad(orig_kernel) + pad(orig_ramdisk) + pad(orig_dtb) + b"SEANDROIDENFORCE"
+        loader = b"L" * 4096
+        repacked = repack_boot(stock, loader)
+        self.assertLessEqual(len(repacked), len(stock))
+        self.assertTrue(repacked.endswith(b"SEANDROIDENFORCE"))
+        new_ksize = struct.unpack_from("<I", repacked, 8)[0]
+        self.assertEqual(new_ksize, len(loader))
+        self.assertIn(orig_dtb, repacked)
+        self.assertIn(loader, repacked)
+
 
 if __name__ == "__main__":
     unittest.main()

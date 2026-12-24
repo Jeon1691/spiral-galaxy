@@ -96,6 +96,18 @@ case "${SSH_ORIGINAL_COMMAND:-status}" in
         break
       done
     done
+    for d in /sys/class/power_supply/*; do
+      [ -r "$d/type" ] || continue
+      IFS= read -r type < "$d/type" || continue
+      case "$type" in USB|Mains) ;; *) continue;; esac
+      cname=$(busybox basename "$d" | busybox tr '-' '_')
+      for a in online status input_current_limit constant_charge_voltage; do
+        if [ -r "$d/$a" ] && IFS= read -r val 2>/dev/null <"$d/$a"; then
+          printf 'POWER_%s_%s=%s\n' "$cname" "$a" "$val"
+          seen=1
+        fi
+      done
+    done
     for c in /sys/bus/i2c/devices/*; do
       [ -r "$c/chg_details_raw" ] || continue
       for a in chg_details_raw chg_cnfg00_raw wdt_kicks; do

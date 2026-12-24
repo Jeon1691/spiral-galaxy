@@ -50,8 +50,11 @@
       "soc": "sm8250",
       "arch": "aarch64",
       "native_debian": {
-        "level": "catalog-only",
-        "sources": []
+        "level": "hardware-verified",
+        "sources": [
+          "https://github.com/sitsirK/r8q-arch",
+          "https://github.com/Bentlybro/z3s-mainline-linux"
+        ]
       },
       "identity_sources": [
         "https://www.samsung.com/sec/support/model/SM-G988NZAAKOD/"

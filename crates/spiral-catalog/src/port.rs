@@ -199,7 +199,7 @@ impl PortProfile {
         }
 
         let s = &self.storage;
-        if !identity_part(&s.partition_name) {
+        if !safe_token(&s.partition_name) {
             return Err(bad("storage.partition_name"));
         }
         let dev_tail = s

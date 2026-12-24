@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Repack a Samsung Android boot.img using a stock reference header and uniLoader payload."""
+"""Repack an Android boot.img (header v0 Samsung DTBH or header v2 DTB) with a uniLoader payload."""
 
 import argparse
 import hashlib
@@ -9,15 +9,15 @@ import sys
 from pathlib import Path
 
 
-def padded(data: bytes, page: int = 2048) -> bytes:
+def padded(data: bytes, page: int) -> bytes:
     return data + bytes(-len(data) % page)
 
 
-def repack_boot(stock: bytes, loader: bytes) -> bytes:
+def repack_boot_v0_dtbh(stock: bytes, loader: bytes) -> bytes:
     head = bytearray(stock[:2048])
     kern, _, disk, _, secondary, _, _, page, dt, _ = struct.unpack_from("<10I", head, 8)
     if page != 2048 or secondary != 0:
-        raise ValueError(f"Unsupported Android boot header geometry: page={page} secondary={secondary}")
+        raise ValueError(f"Unsupported Android v0 boot header geometry: page={page} secondary={secondary}")
     disk_start = page + ((kern + page - 1) // page) * page
     dt_start = disk_start + ((disk + page - 1) // page) * page
     parts = [loader, stock[disk_start : disk_start + disk], b"", stock[dt_start : dt_start + dt]]
@@ -40,6 +40,65 @@ def repack_boot(stock: bytes, loader: bytes) -> bytes:
             f"Repacked boot image ({len(candidate)} B) must remain smaller than stock ({len(stock)} B)"
         )
     return candidate
+
+
+def repack_boot_v2(stock: bytes, loader: bytes) -> bytes:
+    ksize, _, rsize, _, ssize, _, _, page, hver, _ = struct.unpack_from("<10I", stock, 8)
+    if hver != 2 or page not in (2048, 4096) or ssize != 0:
+        raise ValueError(f"Unsupported Android v2 boot header geometry: hver={hver} page={page} second={ssize}")
+    rdtbo_size, _, _ = struct.unpack_from("<IQI", stock, 1632)
+    dtb_size, _ = struct.unpack_from("<IQ", stock, 1648)
+    if dtb_size == 0:
+        raise ValueError("Stock reference v2 boot.img has empty DTB section")
+
+    def align(n: int) -> int:
+        return ((n + page - 1) // page) * page
+
+    k_off = page
+    r_off = k_off + align(ksize)
+    s_off = r_off + align(rsize)
+    rd_off = s_off + align(ssize)
+    dtb_off = rd_off + align(rdtbo_size)
+    end_off = dtb_off + align(dtb_size)
+
+    ramdisk = stock[r_off : r_off + rsize]
+    second = b""
+    rdtbo = stock[rd_off : rd_off + rdtbo_size]
+    dtb = stock[dtb_off : dtb_off + dtb_size]
+    has_seandroid = stock[end_off : end_off + 16] == b"SEANDROIDENFORCE"
+
+    head = bytearray(stock[:page])
+    struct.pack_into("<I", head, 8, len(loader))
+    if rdtbo_size:
+        new_rd_off = page + align(len(loader)) + align(len(ramdisk)) + align(len(second))
+        struct.pack_into("<Q", head, 1636, new_rd_off)
+
+    checksum = hashlib.sha1()
+    for part in (loader, ramdisk, second, rdtbo, dtb):
+        checksum.update(part)
+        checksum.update(struct.pack("<I", len(part)))
+    head[576:608] = checksum.digest() + b"\0" * 12
+
+    parts = [loader, ramdisk, second, rdtbo, dtb]
+    candidate = bytes(head) + b"".join(padded(p, page) for p in parts if p)
+    if has_seandroid:
+        candidate += b"SEANDROIDENFORCE"
+    if len(candidate) > len(stock):
+        raise ValueError(
+            f"Repacked boot image ({len(candidate)} B) exceeds stock partition size ({len(stock)} B)"
+        )
+    return candidate
+
+
+def repack_boot(stock: bytes, loader: bytes) -> bytes:
+    if stock[:8] != b"ANDROID!":
+        raise ValueError("Stock reference image does not start with ANDROID! magic")
+    _, _, _, _, _, _, _, page, hver_or_dt, _ = struct.unpack_from("<10I", stock, 8)
+    if hver_or_dt == 2:
+        return repack_boot_v2(stock, loader)
+    if page == 2048:
+        return repack_boot_v0_dtbh(stock, loader)
+    raise ValueError(f"Unsupported Android boot header format (page={page}, field9={hver_or_dt})")
 
 
 def main() -> int:

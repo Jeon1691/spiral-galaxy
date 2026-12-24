@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Device Tree for Samsung Galaxy S20 Ultra 5G Korea (SM-G988N / z3q / rev15)
+ * Built atop upstream sm8250-samsung-common.dtsi with exact SM-G988N
+ * reserved-memory carveouts, MAX77705 power/USBC, and BCM4375B1 PCIe0 WLAN.
+ */
+
+/dts-v1/;
+
+#include "sm8250-samsung-common.dtsi"
+#include "pm8150l.dtsi"
+
+/ {
+	model = "Samsung Galaxy S20 Ultra 5G (SM-G988N)";
+	compatible = "samsung,z3q", "qcom,sm8250";
+	chassis-type = "handset";
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x00 0x80000000 0x00 0x39900000>,
+		      <0x00 0xc0000000 0x01 0x40000000>,
+		      <0x02 0x00000000 0x01 0x80000000>;
+	};
+
+	chosen {
+		bootargs = "console=tty0 fbcon=font:TER16x32 clk_ignore_unused pd_ignore_unused arm-smmu.disable_bypass=0 pcie_aspm=off i2c_qcom_geni.r8q_force_fifo=1 loglevel=6";
+	};
+
+	reserved-memory {
+		sec_debug_mem: memory@9f000000 {
+			reg = <0x0 0x9f000000 0x0 0x800000>;
+			no-map;
+		};
+
+		ss_plog_mem: memory@9f800000 {
+			reg = <0x0 0x9f800000 0x0 0x200000>;
+			no-map;
+		};
+
+		hdm_mem: memory@9fb00000 {
+			reg = <0x0 0x9fb00000 0x0 0x1000>;
+			no-map;
+		};
+
+		kaslr_mem: memory@a0001000 {
+			reg = <0x0 0xa0001000 0x0 0x1000>;
+			no-map;
+		};
+
+		tima_mem: memory@b0100000 {
+			reg = <0x0 0xb0100000 0x0 0x100000>;
+			no-map;
+		};
+
+		rkp_mem: memory@b0200000 {
+			reg = <0x0 0xb0200000 0x0 0x200000>;
+			no-map;
+		};
+
+		uh_heap_mem: memory@b0400000 {
+			reg = <0x0 0xb0400000 0x0 0x2000000>;
+			no-map;
+		};
+	};
+
+	battery: battery {
+		compatible = "simple-battery";
+		voltage-max-design-microvolt = <4350000>;
+		voltage-min-design-microvolt = <3400000>;
+		over-voltage-threshold-microvolt = <4500000>;
+		charge-full-design-microamp-hours = <5000000>;
+		constant-charge-voltage-max-microvolt = <4350000>;
+		constant-charge-current-max-microamp = <1500000>;
+	};
+
+	vreg_wlan_en: regulator-wlan-en {
+		compatible = "regulator-fixed";
+		regulator-name = "wlan_en";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 90 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <100000>;
+		regulator-always-on;
+		pinctrl-names = "default";
+		pinctrl-0 = <&z3q_wlan_en_default>;
+	};
+};
+
+&framebuffer {
+	width = <1440>;
+	height = <3200>;
+	stride = <(1440 * 4)>;
+	power-domains = <&dispcc MDSS_GDSC>;
+};
+
+/* Exact SM-G988N stock TZ / PIL no-map carveout overrides */
+&xbl_aop_mem {
+	reg = <0x0 0x80603000 0x0 0x25d000>;
+};
+
+&removed_mem {
+	reg = <0x0 0x80b00000 0x0 0x6300000>;
+};
+
+&slpi_mem {
+	reg = <0x0 0x89200000 0x0 0x1500000>;
+};
+
+&adsp_mem {
+	reg = <0x0 0x8a700000 0x0 0x2c00000>;
+};
+
+&spss_mem {
+	reg = <0x0 0x8d300000 0x0 0x100000>;
+};
+
+&npu_mem {
+	reg = <0x0 0x8d400000 0x0 0x500000>;
+};
+
+&video_mem {
+	reg = <0x0 0x8d900000 0x0 0x500000>;
+};
+
+&cvp_mem {
+	reg = <0x0 0x8de00000 0x0 0x500000>;
+};
+
+&cdsp_mem {
+	reg = <0x0 0x8e300000 0x0 0x1a00000>;
+};
+
+&camera_mem {
+	reg = <0x0 0x8fd00000 0x0 0x500000>;
+};
+
+&wlan_mem {
+	reg = <0x0 0x90200000 0x0 0x100000>;
+};
+
+&ipa_fw_mem {
+	reg = <0x0 0x90300000 0x0 0x10000>;
+};
+
+&ipa_gsi_mem {
+	reg = <0x0 0x90310000 0x0 0xa000>;
+};
+
+&gpu_mem {
+	reg = <0x0 0x9031a000 0x0 0x2000>;
+};
+
+&cdsp_secure_heap {
+	reg = <0x0 0x90400000 0x0 0x600000>;
+};
+
+&dispcc {
+	protected-clocks = <0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57>;
+};
+
+&tlmm {
+	gpio-reserved-ranges = <20 4>, /* SPI (fingerprint scanner) */
+			       <40 4>; /* Unused */
+
+	z3q_wlan_en_default: z3q-wlan-en-default-state {
+		pins = "gpio90";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+&pm8150l_gpios {
+	max77705_int_default: max77705-int-default-state {
+		pins = "gpio11";
+		function = "normal";
+		input-enable;
+		bias-pull-up;
+		power-source = <1>;
+	};
+};
+
+&qupv3_id_0 {
+	status = "okay";
+};
+
+&i2c0 {
+	status = "okay";
+
+	max77705: pmic@66 {
+		compatible = "maxim,max77705";
+		reg = <0x66>;
+		interrupt-parent = <&pm8150l_gpios>;
+		interrupts = <11 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max77705_int_default>;
+	};
+
+	max77705_charger: charger@69 {
+		compatible = "maxim,max77705-charger";
+		reg = <0x69>;
+		monitored-battery = <&battery>;
+		interrupt-parent = <&max77705>;
+		interrupts = <0>;
+	};
+
+	usbc@25 {
+		compatible = "maxim,max77705-usbc";
+		reg = <0x25>;
+		interrupt-parent = <&max77705>;
+		interrupts = <3>;
+	};
+
+	fuel-gauge@36 {
+		compatible = "maxim,max77705-battery";
+		reg = <0x36>;
+		maxim,rsns-microohm = <5000>;
+	};
+};
+
+&pcie0 {
+	/delete-property/ wake-gpios;
+	max-link-speed = <1>;
+	status = "okay";
+};
+
+&pcie0_phy {
+	vdda-phy-supply = <&vreg_l5a_0p88>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+	status = "okay";
+};

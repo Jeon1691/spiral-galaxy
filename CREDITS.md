@@ -1,11 +1,15 @@
 # Credits & Upstream Attribution
 
-SpiralGalaxy builds directly on the open-source Linux ecosystem and dedicated Exynos 8895 community engineering:
+SpiralGalaxy builds directly on the open-source Linux ecosystem and dedicated Exynos and Qualcomm mobile Linux community engineering:
 
 - **TurboCE — [`galaxy-s8plus-ubuntu`](https://github.com/TurboCE/galaxy-s8plus-ubuntu)** (`GPL-2.0-only`, pinned commit `f8f41b82f71be8c7d7ef920f31ea89f9426d35b1`):
   Mainline Linux 6.18 Exynos 8895 / `SM-G955N` bring-up patches for UFS HS-B 2-lane, Hibern8/shutdown/suspend isolation, USB2 peripheral mode, BCM4361 PCIe WLAN, MAX77865 fuel gauge telemetry, `secure-camera@d0000000` reservation, and the upper 2 GiB DRAM bank. See [`devices/samsung/sm-g955n/kernel/UPSTREAM-PATCHES.json`](devices/samsung/sm-g955n/kernel/UPSTREAM-PATCHES.json) for exact per-patch SHA-256 provenance.
+- **sitsirK — [`r8q-arch`](https://github.com/sitsirK/r8q-arch)** (`GPL-2.0-only`):
+  Samsung Qualcomm `SM8250` QUP0 SE0 I2C FIFO/SE-DMA workaround (`i2c_qcom_geni.r8q_force_fifo`) enabling `MAX77705` PMIC/charger/USBC/fuel-gauge probing when TrustZone owns GPI DMA channels.
+- **Bentlybro — [`z3s-mainline-linux`](https://github.com/Bentlybro/z3s-mainline-linux)** (`GPL-2.0-only`):
+  Documentation and fix for Broadcom `BCM4375` PCIe IPC shared protocol rev >= 6 `host_cap` capability registration (`sharedram_addr + 84`) required for RX data delivery under mainline `brcmfmac`.
 - **Ivaylo Ivanov & `uniLoader` contributors**:
-  Exynos 8895 / `dreamlte` early boot Device Tree foundation and the `uniLoader` stage-2 bootloader used for framebuffer handoff on Samsung `sboot`.
+  Exynos 8895 / `dreamlte` and Qualcomm `SM8250` early boot Device Tree foundations and the `uniLoader` stage-2 bootloader used for framebuffer and DTB handoff on Samsung bootloaders.
 - **Linux Kernel Contributors** (`GPL-2.0-only`):
   Mainline Linux 6.18 ARM64, UFS, DesignWare PCIe, `brcmfmac`, `ext4`, and `overlayfs` subsystems.
 - **Samsung Open Source / `Samsung_dreamlte_Kernel` reference** (`GPL-2.0-only`):

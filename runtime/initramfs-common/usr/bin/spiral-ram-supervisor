@@ -34,7 +34,14 @@ setup_wifi() (
         n=$((n+1)); [ "$n" -lt 35 ] || exit 77; sleep 1
     done
     busybox ip -6 addr add "${SPIRAL_WIFI_IPV6}/64" dev wlan0 || exit 78
-    sleep 2
+    n=0
+    while [ "$n" -lt 15 ]; do
+        if busybox ip -6 addr show dev wlan0 | busybox grep "${SPIRAL_WIFI_IPV6}/" | busybox grep -qv tentative; then
+            break
+        fi
+        n=$((n + 1))
+        sleep 1
+    done
     dropbear -w -s -j -k -T 3 -p "[${SPIRAL_WIFI_IPV6}%wlan0]:${SPIRAL_SSH_PORT}" -P "$private/dropbear-wlan.pid" -r /run/host-ed25519 || exit 79
     report wifi "WIFI_CONNECTED LINK_LOCAL_ONLY ${SPIRAL_WIFI_IPV6}"
 )

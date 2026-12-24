@@ -19,7 +19,7 @@ fn loads_only_real_catalog_records_without_confirming_support() {
     let s8 = catalog.exact(&id("samsung", "SM-G950N", "KR")).unwrap();
     let s20 = catalog.exact(&id("samsung", "SM-G988N", "KR")).unwrap();
     assert_eq!(s8.native_debian.level, EvidenceLevel::ExternalReport);
-    assert_eq!(s20.native_debian.level, EvidenceLevel::CatalogOnly);
+    assert_eq!(s20.native_debian.level, EvidenceLevel::HardwareVerified);
     assert!(catalog
         .exact(&id("example-labs", "SM-G950N", "KR"))
         .is_none());
@@ -152,10 +152,17 @@ fn does_not_coerce_lowercase_queries() {
 
 #[test]
 fn keeps_identification_sources_out_of_native_debian_evidence() {
-    let catalog = Catalog::from_manifests([SAMSUNG]).unwrap();
-    let s20 = catalog.exact(&id("samsung", "SM-G988N", "KR")).unwrap();
-    assert!(s20.native_debian.sources.is_empty());
-    assert_eq!(s20.identity_sources.len(), 1);
+    let with_identity = modified(
+        "/devices/0/identity_sources",
+        serde_json::json!(["https://example.invalid/model"]),
+    );
+    let catalog = Catalog::from_manifests([with_identity.as_str()]).unwrap();
+    let sample = catalog
+        .exact(&id("example-labs", "SM-G950N", "KR"))
+        .unwrap();
+    assert_eq!(sample.native_debian.level, EvidenceLevel::CatalogOnly);
+    assert!(sample.native_debian.sources.is_empty());
+    assert_eq!(sample.identity_sources.len(), 1);
     let input = modified(
         "/devices/0/native_debian/sources",
         serde_json::json!(["https://example.invalid/model"]),
@@ -323,6 +330,36 @@ fn validates_real_sm_g955n_port_profile_and_matches_committed_header() {
     assert!(conf.contains("SPIRAL_DEVICE_MODEL='SM-G955N'"));
     assert!(conf.contains("SPIRAL_STORAGE_BUS='11120000.ufs'"));
     assert!(conf.contains("SPIRAL_WLAN_MODULES='pcie-exynos8895 brcmfmac'"));
+}
+
+#[test]
+fn validates_real_sm_g988n_port_profile_and_matches_committed_header() {
+    use spiral_catalog::{PortProfile, PortStatus};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog = Catalog::from_directory(&root.join("catalog/ports")).unwrap();
+    let g988n = catalog.exact(&id("samsung", "SM-G988N", "KR")).unwrap();
+    assert_eq!(g988n.native_debian.level, EvidenceLevel::HardwareVerified);
+
+    let profile = PortProfile::from_file(&root.join("devices/samsung/sm-g988n/port.json")).unwrap();
+    assert_eq!(profile.status, PortStatus::HardwareVerified);
+    profile.validate_against_catalog(&catalog).unwrap();
+    assert_eq!(profile.write_window_sectors(), (26218496, 26742784));
+
+    let committed_header = std::fs::read_to_string(
+        root.join("devices/samsung/sm-g988n/kernel/patches/spiral-write-window.h"),
+    )
+    .unwrap();
+    assert_eq!(profile.render_write_window_header(), committed_header);
+
+    let conf = profile
+        .render_device_conf("85f161fa-1ba2-46db-9da2-e6760fed9f44")
+        .unwrap();
+    assert!(conf.contains("SPIRAL_DEVICE_MODEL='SM-G988N'"));
+    assert!(conf.contains("SPIRAL_PART_NAME='userdata'"));
+    assert!(conf.contains("SPIRAL_PART_DEV='/dev/sda37'"));
+    assert!(conf.contains("SPIRAL_STORAGE_BUS='1d84000.ufshc'"));
+    assert!(conf.contains("SPIRAL_WLAN_MODULES='brcmfmac brcmfmac-wcc'"));
 }
 
 #[test]

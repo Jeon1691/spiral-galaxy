@@ -12,5 +12,18 @@ busybox ip -6 addr show dev usb0 | busybox grep -q "${SPIRAL_USB_IPV6}/" ||
 umask 077
 busybox chown -R 10001:10001 /home/spiral
 [ -s /run/host-ed25519 ] && [ -s /run/ssh-host.pub ]
-sleep 2
-exec dropbear -F -E -w -s -j -k -T 3 -p "[${SPIRAL_USB_IPV6}%usb0]:${SPIRAL_SSH_PORT}" -P /run/dropbear.pid -r /run/host-ed25519
+while :; do
+    busybox ip link set usb0 up 2>/dev/null || :
+    busybox ip -6 addr show dev usb0 | busybox grep -q "${SPIRAL_USB_IPV6}/" ||
+        busybox ip -6 addr add "${SPIRAL_USB_IPV6}/64" dev usb0 2>/dev/null || :
+    n=0
+    while [ "$n" -lt 20 ]; do
+        if busybox ip -6 addr show dev usb0 | busybox grep "${SPIRAL_USB_IPV6}/" | busybox grep -qv tentative; then
+            break
+        fi
+        n=$((n + 1))
+        sleep 1
+    done
+    dropbear -F -E -w -s -j -k -T 3 -p "[${SPIRAL_USB_IPV6}%usb0]:${SPIRAL_SSH_PORT}" -P /run/dropbear.pid -r /run/host-ed25519 || :
+    sleep 2
+done

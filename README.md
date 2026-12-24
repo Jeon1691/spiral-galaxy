@@ -68,7 +68,7 @@ To add a new device port without touching shared Rust, C, or initramfs code, fol
 |---|---|---|---|---|---|
 | `samsung` | `SM-G955N` | `KR` | `exynos8895` | `hardware-verified` | [Port README](devices/samsung/sm-g955n/README.md) · [Qualification](docs/G955N-R25-QUALIFICATION-20261224.md) |
 | `samsung` | `SM-G950N` | `KR` | `exynos8895` | `HOLD` (`external-report`) | [Status](devices/samsung/sm-g950n/README.md) |
-| `samsung` | `SM-G988N` | `KR` | `sm8250` | `HOLD` (`catalog-only`) | [Catalog](catalog/ports/samsung.json) |
+| `samsung` | `SM-G988N` | `KR` | `sm8250` | `hardware-verified` | [Port README](devices/samsung/sm-g988n/README.md) · [Qualification](docs/G988N-QUALIFICATION-20261224.md) |
 | *Your device* | *Any ARM64 model* | *Exact* | *Any SoC* | *Contributions welcome* | [Port Template](devices/_template/README.md) |
 
 ---

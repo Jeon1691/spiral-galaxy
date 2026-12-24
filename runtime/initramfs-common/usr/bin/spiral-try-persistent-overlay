@@ -29,7 +29,7 @@ cleanup() {
         if [ "$overlay_mounted" = 1 ]; then busybox umount "$overlay" || :; fi
         if [ "$state_mounted" = 1 ]; then busybox umount "$state" || :; fi
         if [ -n "$loop" ]; then losetup -d "$loop" || :; fi
-        if [ "$enabled" = 1 ]; then /usr/bin/spiral-data-toggle disable || :; fi
+        if [ "$enabled" = 1 ]; then /usr/bin/spiral-data-toggle disable "$SPIRAL_PART_DEV" || :; fi
     fi
 }
 trap cleanup EXIT
@@ -46,7 +46,7 @@ busybox umount "$state" || exit 95
 state_mounted=0
 losetup -d "$loop" || exit 95
 loop=
-/usr/bin/spiral-data-toggle enable || exit 96
+/usr/bin/spiral-data-toggle enable "$SPIRAL_PART_DEV" || exit 96
 enabled=1
 loop=$(losetup --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV") || exit 97
 [ "$(busybox cat "/sys/class/block/${loop##*/}/size")" = "$SPIRAL_STATE_SECTORS_512B" ] || exit 97

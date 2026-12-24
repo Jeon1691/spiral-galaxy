@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "id": {
+    "manufacturer": "samsung",
+    "model": "SM-G988N",
+    "market": "KR"
+  },
+  "status": "hardware-verified",
+  "devicetree": {
+    "model": "Samsung Galaxy S20 Ultra 5G (SM-G988N)",
+    "compatible": [
+      "samsung,z3q",
+      "qcom,sm8250"
+    ]
+  },
+  "boot": {
+    "format": "android-boot",
+    "kernel_base": "6.18",
+    "localversion_prefix": "-spiral-g988n",
+    "bootargs_extra": [
+      "console=tty0",
+      "fbcon=font:TER16x32",
+      "clk_ignore_unused",
+      "pd_ignore_unused",
+      "arm-smmu.disable_bypass=0",
+      "pcie_aspm=off",
+      "i2c_qcom_geni.r8q_force_fifo=1"
+    ]
+  },
+  "storage": {
+    "partition_name": "userdata",
+    "device_node": "/dev/sda37",
+    "bus_device": "1d84000.ufshc",
+    "start_512b": 24121344,
+    "size_512b": 475549432,
+    "logical_block_size": 4096,
+    "sealed_root_bytes": 805306368,
+    "seal_area_bytes": 4096,
+    "writable_offset_bytes": 1073741824,
+    "writable_length_bytes": 268435456,
+    "sparse_format": "aosp-28x12"
+  },
+  "network": {
+    "ssh_port": 2222,
+    "host_alias": "spiral-g988n-r15",
+    "wifi_link_local_ipv6": "fe80::53:47ff:fe98:8010",
+    "usb_link_local_ipv6": "fe80::53:47ff:fe98:8002",
+    "wlan_modules": [
+      "brcmfmac",
+      "brcmfmac-wcc"
+    ]
+  },
+  "power": {
+    "min_preflight_capacity_pct": 50,
+    "charger_driver": "max77705",
+    "wdt_keepalive": false
+  },
+  "recovery": {
+    "mode": "Samsung Download Mode (Odin/LOKE)",
+    "usb_vid_pid": "04e8:685d",
+    "stock_backup_required": true
+  },
+  "qualification_doc": "docs/G988N-QUALIFICATION-20261224.md"
+}

@@ -39,7 +39,7 @@ if [ "$model" = "$SPIRAL_DT_MODEL" ] &&
   busybox chmod 755 /run/spiral-diag
   echo 'SPIRAL_STAGE_AUTOSTART'
   /usr/bin/spiral-autostart-from-userdata || echo DISK_AUTOSTART_HELPER_FAILED
-  (busybox dmesg 2>/dev/null | busybox grep -iE 'ufshcd|exynos-ufs|PA_PWRMODE|HS PHY|Hibern8|FAST series|SLOW' | busybox head -n 20 > /run/spiral-diag/ufs-link && busybox grep -E '^(MemTotal|MemAvailable):' /proc/meminfo >> /run/spiral-diag/ufs-link && busybox chmod 644 /run/spiral-diag/ufs-link) || :
+  (busybox dmesg 2>/dev/null | busybox grep -iE 'ufshcd|exynos-ufs|PA_PWRMODE|HS PHY|Hibern8|FAST series|SLOW|max77705|max17042|i2c-geni|qcom-pcie|14e4:4475|simpledrm' | busybox head -n 35 > /run/spiral-diag/ufs-link && busybox grep -E '^(MemTotal|MemAvailable):' /proc/meminfo >> /run/spiral-diag/ufs-link && busybox chmod 644 /run/spiral-diag/ufs-link) || :
   if [ -s /run/spiral-diag/ufs-link ]; then
     busybox grep -iE 'FAST series|SLOW|HS PHY|PA_PWRMODE' /run/spiral-diag/ufs-link || :
   fi
