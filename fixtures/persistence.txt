@@ -1,0 +1,1 @@
+SpiralGalaxy synthetic, public, non-sensitive persistence fixture.

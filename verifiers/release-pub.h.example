@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * Template 32-byte raw Ed25519 release verification public key.
+ *
+ * Generate your own offline Ed25519 signing keypair before building:
+ *   openssl genpkey -algorithm ED25519 -out release_ed25519.pem
+ *   openssl pkey -in release_ed25519.pem -pubout -outform DER -out release_ed25519.der
+ *
+ * Then extract the final 32 bytes of release_ed25519.der into release-pub.h
+ * (which is git-ignored) and compile the static ARM64 verifiers.
+ */
+static const unsigned char release_pub[32] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};

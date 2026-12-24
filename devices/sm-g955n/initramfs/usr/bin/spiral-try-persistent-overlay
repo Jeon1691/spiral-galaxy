@@ -1,0 +1,86 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+priv=/run/spiral-private
+lo="$priv/storage-root"
+state="$priv/persist-state"
+overlay="$priv/persist-root"
+plan="$lo/etc/spiral/persistence.plan"
+[ -s "$priv/storage-ready" ] && [ -f "$plan" ] && [ ! -L "$plan" ] || exit 90
+expected='SPIRAL_G955N_STATE_V1 OFFSET=1073741824 LENGTH=268435456 UUID=@SPIRAL_STATE_UUID@'
+[ "$(busybox head -c 180 "$plan")" = "$expected" ] || exit 91
+[ "$(/usr/bin/spiral-userdata-audit)" = 'USERDATA_AUDIT_OK DEVICE=sda24 START_512B=9956352 SIZE_512B=239894528 UFS_READ_ONLY NO_MOUNT' ] || exit 92
+loop=
+state_mounted=0
+overlay_mounted=0
+enabled=0
+http_pid=
+done=0
+cleanup() {
+    if [ "$done" = 0 ]; then
+        if [ -n "$http_pid" ]; then kill "$http_pid" 2>/dev/null || :; fi
+        if [ "$overlay_mounted" = 1 ]; then busybox umount "$overlay" || :; fi
+        if [ "$state_mounted" = 1 ]; then busybox umount "$state" || :; fi
+        if [ -n "$loop" ]; then losetup -d "$loop" || :; fi
+        if [ "$enabled" = 1 ]; then /usr/bin/spiral-data-toggle disable || :; fi
+    fi
+}
+trap cleanup EXIT
+busybox mkdir -m 0700 "$state" "$overlay" || exit 93
+loop=$(losetup --read-only --find --show --sector-size 4096 --offset 1073741824 --sizelimit 268435456 /dev/sda24) || exit 94
+[ "$(busybox cat "/sys/class/block/${loop##*/}/size")" = 524288 ] || exit 94
+/usr/sbin/blkid "$loop" | busybox grep -q 'UUID="@SPIRAL_STATE_UUID@"' || exit 94
+mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$loop" "$state" || exit 94
+state_mounted=1
+busybox grep -qx spiral-state-v1 "$state/.spiral-state" || exit 95
+[ -d "$state/upper" ] && [ ! -L "$state/upper" ] || exit 95
+[ -d "$state/work" ] && [ ! -L "$state/work" ] || exit 95
+busybox umount "$state" || exit 95
+state_mounted=0
+losetup -d "$loop" || exit 95
+loop=
+/usr/bin/spiral-data-toggle enable || exit 96
+enabled=1
+loop=$(losetup --find --show --sector-size 4096 --offset 1073741824 --sizelimit 268435456 /dev/sda24) || exit 97
+[ "$(busybox cat "/sys/class/block/${loop##*/}/size")" = 524288 ] || exit 97
+mount -t ext4 -o rw,nosuid,nodev "$loop" "$state" || exit 97
+state_mounted=1
+mount -t overlay -o "lowerdir=$lo,upperdir=$state/upper,workdir=$state/work,index=off,redirect_dir=off,nodev,nosuid" overlay "$overlay" || exit 98
+overlay_mounted=1
+cnt=0
+if [ -e "$state/boot-counter" ]; then
+    [ -f "$state/boot-counter" ] && [ ! -L "$state/boot-counter" ] || exit 99
+    IFS= read -r raw_cnt < "$state/boot-counter" || exit 99
+    case "$raw_cnt" in ''|*[!0-9]*) exit 99;; esac
+    cnt=$raw_cnt
+fi
+cnt=$((cnt + 1))
+printf '%s\n' "$cnt" > "$state/boot-counter.tmp"
+busybox mv -f "$state/boot-counter.tmp" "$state/boot-counter"
+busybox sync
+fix_sha=UNAVAILABLE
+if [ -f "$overlay/etc/spiral/persistence-fixture" ] && [ ! -L "$overlay/etc/spiral/persistence-fixture" ]; then
+    fix_sha=$(busybox sha256sum "$overlay/etc/spiral/persistence-fixture" | busybox awk '{print $1}')
+fi
+busybox ip link set lo up || exit 99
+/usr/bin/spiral-loopback-profile "$overlay" >/dev/null 2>&1 &
+http_pid=$!
+http_ok=0
+for _ in 1 2 3 4; do
+    [ -r "/proc/$http_pid/status" ] || exit 99
+    if body=$(busybox chroot "$lo" /usr/bin/curl --noproxy '*' -fsS --connect-timeout 1 --max-time 2 http://127.0.0.1:8081/health.txt 2>/dev/null) && [ "$body" = SPIRAL_DEBIAN_OK ]; then
+        http_ok=1
+        break
+    fi
+    sleep 1
+done
+[ "$http_ok" = 1 ] || exit 99
+busybox awk '/^Uid:/ && $2==10001 && $3==10001 && $4==10001 && $5==10001 {ok=1} END {exit !ok}' "/proc/$http_pid/status" || exit 99
+printf '%s\n' "$http_pid" > "$priv/overlay-http.pid"
+printf '%s\n' "$cnt" > /run/spiral-diag/boot-count
+printf '%s\n' "$fix_sha" > /run/spiral-diag/fixture-sha256
+printf '%s\n' DISK_OVERLAY > /run/spiral-diag/boot-mode
+busybox chmod 644 /run/spiral-diag/boot-count /run/spiral-diag/fixture-sha256 /run/spiral-diag/boot-mode
+printf '%s\n' ROOTFS_READY_DISK_OVERLAY > "$priv/persistence-ready"
+done=1

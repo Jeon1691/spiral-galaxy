@@ -1,0 +1,38 @@
+--- a/arch/arm64/boot/dts/exynos/exynos8895-dream2lteks.dts
++++ b/arch/arm64/boot/dts/exynos/exynos8895-dream2lteks.dts
+@@ -20,7 +20,7 @@
+ 		#address-cells = <2>;
+ 		#size-cells = <1>;
+ 		ranges;
+-		bootargs = "console=tty0 fbcon=font:TER16x32 clk_ignore_unused";
++		bootargs = "console=tty0 fbcon=font:TER16x32 clk_ignore_unused ufs_exynos.exynos8895_hs_trial=1";
+ 
+ 		framebuffer@cc000000 {
+ 			compatible = "simple-framebuffer";
+@@ -36,7 +36,8 @@
+ 	memory@80000000 {
+ 		device_type = "memory";
+ 		reg = <0 0x80000000 0x3c800000>,
+-		      <0 0xc0000000 0x40000000>;
++		      <0 0xc0000000 0x40000000>,
++		      <8 0x80000000 0x80000000>;
+ 	};
+ 
+ 	reserved-memory {
+@@ -48,6 +49,16 @@
+ 			reg = <0 0xcc000000 (1440 * 2960 * 4)>;
+ 			no-map;
+ 		};
++
++		secure-camera@d0000000 {
++			reg = <0 0xd0000000 0x1400000>;
++			no-map;
++		};
++
++		secure-firmware@e0000000 {
++			reg = <0 0xe0000000 0x1900000>;
++			no-map;
++		};
+ 	};
+ 
+ 	gpio-keys {

@@ -1,0 +1,136 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/bin
+umask 077
+inbox=/run/spiral-inbox
+private=/run/spiral-private
+busybox mkdir -p "$inbox" "$private" /run/spiral-diag
+busybox chmod 700 "$inbox" "$private"
+busybox chown 10001:10001 "$inbox"
+busybox chmod 755 /run/spiral-diag
+report() { printf '%s\n' "$2" > "/run/spiral-diag/$1"; busybox chmod 644 "/run/spiral-diag/$1"; }
+setup_wifi() (
+    set -eu
+    { IFS= read -r ssid; IFS= read -r psk; } <"$private/wifi.request"
+    case "$ssid" in ''|*[!0-9a-f]*) exit 65;; esac
+    case "$psk" in ''|*[!0-9a-f]*) exit 65;; esac
+    [ "${#ssid}" -ge 2 ] && [ "${#ssid}" -le 64 ] && [ $((${#ssid}%2)) -eq 0 ] && [ "${#psk}" -eq 64 ] || exit 65
+    report wifi WIFI_LOADING_DRIVERS
+    busybox modprobe pcie-exynos8895 || exit 71
+    busybox modprobe brcmfmac || exit 72
+    n=0
+    while [ ! -d /sys/class/net/wlan0 ]; do n=$((n+1)); [ "$n" -lt 25 ] || exit 73; sleep 1; done
+    busybox ip link set wlan0 up || exit 74
+    busybox mkdir -p "$private/wpa"
+    printf 'ctrl_interface=%s/wpa\nupdate_config=0\nnetwork={\nssid=%s\npsk=%s\nkey_mgmt=WPA-PSK\n}\n' "$private" "$ssid" "$psk" >"$private/wpa.conf"
+    wpa_supplicant -B -P "$private/wpa.pid" -i wlan0 -D nl80211 -c "$private/wpa.conf" >/dev/null 2>&1 || exit 76
+    report wifi WIFI_ASSOCIATING
+    n=0
+    while ! wpa_cli -p "$private/wpa" -i wlan0 status | busybox grep -qx 'wpa_state=COMPLETED'; do
+        n=$((n+1)); [ "$n" -lt 35 ] || exit 77; sleep 1
+    done
+    busybox ip -6 addr add fe80::53:47ff:fe95:5010/64 dev wlan0 || exit 78
+    sleep 2
+    dropbear -w -s -j -k -T 3 -p '[fe80::53:47ff:fe95:5010%wlan0]:2222' -P "$private/dropbear-wlan.pid" -r /run/host-ed25519 || exit 79
+    report wifi 'WIFI_CONNECTED LINK_LOCAL_ONLY fe80::53:47ff:fe95:5010'
+)
+setup_rootfs() (
+    set -eu
+    { IFS= read -r expected; IFS= read -r bytes; } </etc/spiral-rootfs.manifest
+    actual=$(busybox sha256sum "$private/rootfs.request")
+    [ "${actual%% *}" = "$expected" ] || exit 65
+    [ "$(busybox wc -c <"$private/rootfs.request")" -eq "$bytes" ] || exit 65
+    report rootfs ROOTFS_UNPACKING_RAM
+    busybox mkdir -p "$private/debian"
+    mount -t tmpfs -o size=450m,mode=0755,nosuid,nodev tmpfs "$private/debian" || exit 71
+    busybox tar -xzpf "$private/rootfs.request" -C "$private/debian" || exit 72
+    busybox chroot "$private/debian" /usr/bin/apt --version >/dev/null || exit 73
+    busybox chroot "$private/debian" /usr/bin/dpkg --audit || exit 74
+    busybox chroot "$private/debian" /usr/bin/apt-get check >/dev/null || exit 75
+    busybox rm -f "$private/rootfs.request"
+    [ -L "$private/active" ] || busybox ln -s debian "$private/active" || exit 76
+    report rootfs 'ROOTFS_READY_RAM APT_OK DPKG_AUDIT_OK'
+)
+apply_release() (
+    set -eu
+    incoming="$private/release.incoming"
+    payload="$private/release.payload"
+    mountpoint=
+    committed=0
+    cleanup() {
+        busybox rm -f "$incoming" "$payload" "$private/active.next"
+        if [ "$committed" = 0 ] && [ -n "$mountpoint" ]; then
+            busybox umount "$mountpoint" 2>/dev/null || :
+            busybox rmdir "$mountpoint" 2>/dev/null || :
+        fi
+    }
+    trap cleanup EXIT
+    generation=$(/usr/bin/spiral-verify-release "$incoming" "$payload") || exit 81
+    case "$generation" in ''|*[!0-9]*) exit 81;; esac
+    [ -L "$private/active" ] || exit 82
+    previous=$(busybox readlink "$private/active") || exit 82
+    case "$previous" in debian) current=0;; debian-r[0-9]*) current=${previous#debian-r};; *) exit 82;; esac
+    case "$current" in ''|*[!0-9]*) exit 82;; esac
+    [ "$generation" -gt "$current" ] || exit 83
+    target="debian-r$generation"
+    mountpoint="$private/$target"
+    [ ! -e "$mountpoint" ] || { mountpoint=; exit 84; }
+    busybox mkdir "$mountpoint" || exit 84
+    mount -t tmpfs -o size=450m,mode=0755,nosuid,nodev tmpfs "$mountpoint" || exit 85
+    busybox tar -xzpf "$payload" -C "$mountpoint" || exit 86
+    busybox chroot "$mountpoint" /usr/bin/apt-get check >/dev/null || exit 87
+    audit=$(busybox chroot "$mountpoint" /usr/bin/dpkg --audit) || exit 88
+    [ -z "$audit" ] || exit 88
+    busybox ln -s "$target" "$private/active.next" || exit 89
+    busybox mv -Tf "$private/active.next" "$private/active" || exit 89
+    committed=1
+    report release "RELEASE_ACTIVE_RAM $generation"
+    if busybox umount "$private/$previous"; then busybox rmdir "$private/$previous" || :; fi
+)
+report wifi WIFI_WAITING_FOR_USB_PROVISION
+if [ -s "$private/storage-ready" ]; then
+    report release RELEASE_READONLY_DISK_BOOT
+    if [ -s "$private/persistence-ready" ]; then report rootfs ROOTFS_READY_DISK_OVERLAY; else report rootfs ROOTFS_READY_DISK_RO; fi
+else
+    report release RELEASE_WAITING_FOR_SIGNED_USB_BUNDLE
+    report rootfs ROOTFS_WAITING_FOR_APPROVED_BUNDLE
+fi
+while :; do
+    wifi_input=
+    if [ -f "$private/verified-disk-profile/wifi" ]; then
+        wifi_input="$private/verified-disk-profile/wifi"
+    elif [ -f "$inbox/wifi.request" ] && [ ! -L "$inbox/wifi.request" ]; then
+        wifi_input="$inbox/wifi.request"
+    fi
+    if [ -n "$wifi_input" ] && [ -s /run/host-ed25519 ]; then
+        busybox mv "$wifi_input" "$private/wifi.request"
+        if [ ! -s "$private/dropbear-wlan.pid" ]; then
+            if setup_wifi; then :; else
+                code=$?
+                if [ -s "$private/wpa.pid" ]; then IFS= read -r pid < "$private/wpa.pid"; kill "$pid" 2>/dev/null || :; fi
+                report wifi "WIFI_UNAVAILABLE_STAGE_$code"
+            fi
+        fi
+        busybox rm -f "$private/wifi.request" "$private/wpa.conf"
+    fi
+    if [ -f "$inbox/rootfs.request" ] && [ ! -L "$inbox/rootfs.request" ]; then
+        busybox mv "$inbox/rootfs.request" "$private/rootfs.request"
+        if busybox grep -q '^ROOTFS_READY_RAM' /run/spiral-diag/rootfs; then busybox rm -f "$private/rootfs.request"
+        elif setup_rootfs; then :; else
+            code=$?
+            busybox umount "$private/debian" 2>/dev/null || :
+            busybox rm -f "$private/rootfs.request"
+            report rootfs "ROOTFS_FAILED_STAGE_$code"
+        fi
+    fi
+    if [ -f "$inbox/release.request" ] && [ ! -L "$inbox/release.request" ]; then
+        if busybox mv "$inbox/release.request" "$private/release.incoming"; then
+            if apply_release; then :; else
+                code=$?
+                current=$(busybox readlink "$private/active" 2>/dev/null || :)
+                report release "RELEASE_REJECTED_STAGE_$code ACTIVE=${current:-none}"
+            fi
+        fi
+    fi
+    sleep 1
+done

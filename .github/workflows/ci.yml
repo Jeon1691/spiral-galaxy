@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Run Python unit tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+
+      - name: Run MAX77865 WDT keepalive C host unit test
+        run: |
+          cc -O2 -Wall -Wextra -Werror kernel/tests/test-wdt-keepalive.c -o /tmp/test-wdt-keepalive
+          /tmp/test-wdt-keepalive
+          rm -f /tmp/test-wdt-keepalive
+
+      - name: Syntax-check shell scripts and Python tools
+        run: |
+          for f in devices/sm-g955n/initramfs/init devices/sm-g955n/initramfs/usr/bin/spiral-*; do
+            sh -n "$f"
+          done
+          for f in kernel/fetch-upstream-patches.sh tools/collect-physical-boot.sh tools/g955n-check-install-readiness.sh tools/g955n-restore-ram.sh tools/g955n-usb.sh tools/validate-vm.sh; do
+            bash -n "$f"
+          done
+          python3 -m py_compile tools/sboot_sparse.py tools/pack_boot.py tools/model_gate.py tools/g955n-install-observe.py devices/sm-g955n/initramfs/make-initramfs.py
+
+      - name: Compile-check C verifiers against template public key
+        run: |
+          cp verifiers/release-pub.h.example verifiers/release-pub.h
+          trap 'rm -f verifiers/release-pub.h /tmp/v-*' EXIT
+          cc -O2 -Wall -Wextra -Werror verifiers/verify-sealed-root.c -o /tmp/v-root -lcrypto
+          cc -O2 -Wall -Wextra -Werror verifiers/verify-hostkey-profile.c -o /tmp/v-hk -lcrypto
+          cc -O2 -Wall -Wextra -Werror verifiers/verify-wifi-profile.c -o /tmp/v-wifi -lcrypto
+          cc -O2 -Wall -Wextra -Werror verifiers/verify-release.c -o /tmp/v-rel -lcrypto
+          cc -O2 -Wall -Wextra -Werror verifiers/spiral-data-toggle.c -o /tmp/v-tog
+
+      - name: Secret and key hygiene check
+        run: |
+          if git grep -nE 'BEGIN (OPENSSH|RSA|EC|ED25519|DSA) PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|ntn_[A-Za-z0-9]{20,}|/Users/' -- ':!.github/workflows/ci.yml'; then
+            echo "Potential secret or local user path found in tracked files!" >&2
+            exit 1
+          fi
+          test ! -e verifiers/release-pub.h

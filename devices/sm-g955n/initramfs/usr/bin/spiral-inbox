@@ -1,0 +1,47 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/bin:/bin
+inbox=/run/spiral-inbox
+[ "$(busybox id -u)" = 10001 ] || exit 77
+umask 077
+case "$1" in
+  wifi-config)
+    IFS= read -r ssid
+    IFS= read -r psk
+    case "$ssid" in ''|*[!0-9a-f]*) exit 65;; esac
+    case "$psk" in ''|*[!0-9a-f]*) exit 65;; esac
+    [ "${#ssid}" -ge 2 ] && [ "${#ssid}" -le 64 ] && [ $((${#ssid}%2)) -eq 0 ] && [ "${#psk}" -eq 64 ] || exit 65
+    tmp=$(busybox mktemp "$inbox/wifi.XXXXXX")
+    trap 'busybox rm -f "$tmp"' EXIT
+    printf '%s\n%s\n' "$ssid" "$psk" > "$tmp"
+    busybox mv -f "$tmp" "$inbox/wifi.request"
+    printf 'WIFI_REQUEST_QUEUED_RAM_ONLY\n'
+    ;;
+  rootfs-upload)
+    [ ! -e /run/spiral-diag/rootfs ] || ! busybox grep -Eq '^ROOTFS_READY_DISK_(RO|OVERLAY)$' /run/spiral-diag/rootfs || exit 78
+    { IFS= read -r expected; IFS= read -r bytes; } </etc/spiral-rootfs.manifest
+    busybox mkdir "$inbox/upload-lock" || exit 75
+    tmp=$(busybox mktemp "$inbox/rootfs.XXXXXX")
+    trap 'busybox rm -f "$tmp"; busybox rmdir "$inbox/upload-lock"' EXIT
+    busybox head -c "$((bytes+1))" > "$tmp"
+    [ "$(busybox wc -c < "$tmp")" -eq "$bytes" ] || exit 65
+    seen=$(busybox sha256sum "$tmp"); [ "${seen%% *}" = "$expected" ] || exit 65
+    busybox mv -f "$tmp" "$inbox/rootfs.request"
+    printf 'ROOTFS_VERIFIED_QUEUED_RAM_ONLY\n'
+    ;;
+  release-upload)
+    [ ! -e /run/spiral-diag/rootfs ] || ! busybox grep -Eq '^ROOTFS_READY_DISK_(RO|OVERLAY)$' /run/spiral-diag/rootfs || exit 78
+    busybox mkdir "$inbox/release-lock" || exit 75
+    tmp=
+    trap '[ -z "$tmp" ] || busybox rm -f "$tmp"; busybox rmdir "$inbox/release-lock"' EXIT
+    [ ! -e "$inbox/release.request" ] || exit 75
+    tmp=$(busybox mktemp "$inbox/release.XXXXXX")
+    max=100663408
+    busybox head -c "$((max+1))" > "$tmp"
+    size=$(busybox wc -c < "$tmp")
+    [ "$size" -gt 112 ] && [ "$size" -le "$max" ] || exit 65
+    busybox mv -f "$tmp" "$inbox/release.request"
+    printf 'RELEASE_QUEUED_FOR_SIGNATURE_CHECK\n'
+    ;;
+  *) exit 64 ;;
+esac

@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/bin
+root=/sys/class/block
+# A fixture may be supplied only by the offline test harness. SSH always calls without args.
+case "$#" in
+ 0) ;;
+ 2) [ "$1" = --fixture ] || exit 64; case "$2" in /test-fixtures/[a-z]*) root=$2;; *) exit 64;; esac ;;
+ *) exit 64;;
+esac
+found=0; candidate=
+for node in "$root"/sd[a-z][0-9]*; do
+    [ -r "$node/uevent" ] || continue
+    busybox grep -qx 'PARTNAME=USERDATA' "$node/uevent" || continue
+    found=$((found+1))
+    candidate=$node
+done
+[ "$found" -eq 1 ] || { printf 'USERDATA_AUDIT_REJECTED MATCHES=%s\n' "$found"; exit 65; }
+actual=$(busybox readlink -f "$candidate")
+case "$actual" in */11120000.ufs/*/block/sd[a-z]/sd[a-z][0-9]*) ;; *) echo 'USERDATA_AUDIT_REJECTED WRONG_BUS'; exit 66;; esac
+name=${actual##*/}
+parentdir=${actual%/*}
+parent=${parentdir##*/}
+busybox grep -qx 'DEVTYPE=partition' "$candidate/uevent" || exit 67
+test "$parent" = "${name%%[0-9]*}" || exit 67
+IFS= read -r ro <"$candidate/ro"
+IFS= read -r pro <"$parentdir/ro"
+IFS= read -r start <"$candidate/start"
+IFS= read -r size <"$candidate/size"
+[ "$ro" = 1 ] && [ "$pro" = 1 ] || { echo 'USERDATA_AUDIT_REJECTED NOT_READ_ONLY'; exit 68; }
+for value in "$start" "$size"; do
+  case "$value" in ''|*[!0-9]*) exit 69;; esac
+  [ "$value" -gt 0 ] || exit 69
+done
+printf 'USERDATA_AUDIT_OK DEVICE=%s START_512B=%s SIZE_512B=%s UFS_READ_ONLY NO_MOUNT\n' "$name" "$start" "$size"

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Static health endpoint. Never executes binaries or sources files from the writable overlay.
+set -eu
+PATH=/usr/sbin:/usr/bin:/bin
+umask 077
+[ "$#" = 1 ] || exit 64
+case "$1" in /run/root|/run/spiral-private/persist-root|/run/spiral-private/storage-root) ;; *) exit 64;; esac
+root=$1
+dir=/run/spiral-loopback-content
+busybox mkdir -m 755 "$dir"
+config=standard
+# Parent symlinks and non-regular files never supply config. The allow-list
+# accepts only a single canonical line; bounded reads avoid reading arbitrary amounts.
+if [ -d "$root/etc" ] && [ ! -L "$root/etc" ] &&
+   [ -d "$root/etc/spiral" ] && [ ! -L "$root/etc/spiral" ] &&
+   [ -f "$root/etc/spiral/service-profile" ] && [ ! -L "$root/etc/spiral/service-profile" ]; then
+    input="$root/etc/spiral/service-profile"
+    if [ "$(busybox stat -c %s "$input")" = 6 ] &&
+       busybox grep -qx quiet "$input" &&
+       [ "$(busybox wc -l < "$input")" = 1 ]; then
+        config=quiet
+    fi
+fi
+printf 'SPIRAL_DEBIAN_OK\n' >"$dir/health.txt"
+printf '%s\n' "$config" >"$dir/profile.txt"
+busybox chmod 444 "$dir/health.txt" "$dir/profile.txt"
+exec busybox httpd -f -p 127.0.0.1:8081 -u 10001:10001 -h "$dir"

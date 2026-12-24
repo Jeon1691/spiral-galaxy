@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "models": [
+    {
+      "model": "SM-G950N",
+      "codename": "dreamlte",
+      "soc": "exynos8895",
+      "region": "KR",
+      "state": "external-report",
+      "mode": "native-debian",
+      "verified_builds": [],
+      "artifacts": [],
+      "evidence": "https://github.com/roufsweb/galaxy-s8"
+    },
+    {
+      "model": "SM-G950F",
+      "codename": "dreamlte",
+      "soc": "exynos8895",
+      "region": "GLOBAL",
+      "state": "catalog-only",
+      "mode": "native-debian",
+      "verified_builds": [],
+      "artifacts": [],
+      "evidence": "https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/exynos/exynos8895-dreamlte.dts"
+    },
+    {
+      "model": "SM-T570",
+      "codename": "unverified",
+      "soc": "exynos9810",
+      "region": "WIFI",
+      "state": "catalog-only",
+      "mode": "native-debian",
+      "verified_builds": [],
+      "artifacts": [],
+      "evidence": "https://github.com/exynos-linux/samsung-gtactive3"
+    },
+    {
+      "model": "SM-T575",
+      "codename": "unverified",
+      "soc": "exynos9810",
+      "region": "LTE",
+      "state": "catalog-only",
+      "mode": "native-debian",
+      "verified_builds": [],
+      "artifacts": [],
+      "evidence": "https://github.com/exynos-linux/samsung-gtactive3"
+    },
+    {
+      "model": "SM-X700",
+      "codename": "unverified",
+      "soc": "sm8450",
+      "region": "WIFI",
+      "state": "catalog-only",
+      "mode": "native-debian",
+      "verified_builds": [],
+      "artifacts": [],
+      "evidence": "https://github.com/kubierend/sm-x700-linux"
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+--- ../r19/sd-unmodified.c	2026-12-16 12:50:03.848000955 +0000
++++ drivers/scsi/sd.c	2026-12-16 12:54:53.524001093 +0000
+@@ -1431,10 +1431,45 @@
+ 	return ret;
+ }
+ 
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include "spiral-write-window.h"
++
++static bool spiral_userdata_writes;
++#define SPIRAL_ENABLE_DATA _IO(0xb7, 0x30)
++#define SPIRAL_DISABLE_DATA _IO(0xb7, 0x31)
++
++static bool spiral_is_audited_ufs(struct scsi_disk *sdkp)
++{
++    struct device *dev;
++    struct resource mmio;
++
++    if (!of_machine_is_compatible("samsung,dream2lteks") ||
++        sdkp->device->lun != 0 || sdkp->device->sector_size != 4096 ||
++        get_capacity(sdkp->disk) != 249864192ULL)
++        return false;
++    for (dev = &sdkp->device->sdev_gendev; dev; dev = dev->parent) {
++        if (of_device_is_compatible(dev->of_node, "samsung,exynos8895-ufs") &&
++            !of_address_to_resource(dev->of_node, 0, &mmio) &&
++            mmio.start == 0x11120000)
++            return true;
++    }
++    return false;
++}
++
+ static blk_status_t sd_init_command(struct scsi_cmnd *cmd)
+ {
+ 	struct request *rq = scsi_cmd_to_rq(cmd);
+ 
++    if (req_op(rq) != REQ_OP_READ) {
++        if (!READ_ONCE(spiral_userdata_writes) || !spiral_is_audited_ufs(scsi_disk(rq->q->disk)))
++            return BLK_STS_TARGET;
++        if (req_op(rq) != REQ_OP_FLUSH &&
++            (req_op(rq) != REQ_OP_WRITE ||
++             !spiral_data_window(blk_rq_pos(rq), blk_rq_sectors(rq))))
++            return BLK_STS_TARGET;
++    }
++
+ 	switch (req_op(rq)) {
+ 	case REQ_OP_DISCARD:
+ 		switch (scsi_disk(rq->q->disk)->provisioning_mode) {
+@@ -1647,6 +1682,24 @@
+ 	void __user *p = (void __user *)arg;
+ 	int error;
+     
++    if (cmd == SPIRAL_ENABLE_DATA || cmd == SPIRAL_DISABLE_DATA) {
++        if (!capable(CAP_SYS_ADMIN) || !bdev_is_partition(bdev) ||
++            bdev->bd_start_sect != 9956352ULL ||
++            bdev_nr_sectors(bdev) != 239894528ULL ||
++            !spiral_is_audited_ufs(sdkp))
++            return -EPERM;
++        if (cmd == SPIRAL_ENABLE_DATA) {
++            WRITE_ONCE(spiral_userdata_writes, true);
++            set_disk_ro(disk, false);
++        } else {
++            set_disk_ro(disk, 1);
++            WRITE_ONCE(spiral_userdata_writes, false);
++        }
++        return 0;
++    }
++    /* No write path through SCSI passthrough in this kernel profile. */
++    if (of_machine_is_compatible("samsung,dream2lteks"))
++        return -EOPNOTSUPP;
+ 	SCSI_LOG_IOCTL(1, sd_printk(KERN_INFO, sdkp, "sd_ioctl: disk=%s, "
+ 				    "cmd=0x%x\n", disk->disk_name, cmd));
+ 
+@@ -4025,7 +4078,7 @@
+ 		goto out;
+ 	}
+ 
+-	if (sdkp->security) {
++	if (sdkp->security && !of_machine_is_compatible("samsung,dream2lteks")) {
+ 		sdkp->opal_dev = init_opal_dev(sdkp, &sd_sec_submit);
+ 		if (sdkp->opal_dev)
+ 			sd_printk(KERN_NOTICE, sdkp, "supports TCG Opal\n");

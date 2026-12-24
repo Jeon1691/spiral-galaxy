@@ -1,0 +1,176 @@
+{
+  "upstream_repo": "https://github.com/TurboCE/galaxy-s8plus-ubuntu",
+  "pinned_commit": "f8f41b82f71be8c7d7ef920f31ea89f9426d35b1",
+  "license": "GPL-2.0-only",
+  "linux_base": "6.18",
+  "patches": [
+    {
+      "name": "0001-arm64-dts-sm-g955n-early-boot.patch",
+      "repo_path": "patches/mainline-6.18/0001-arm64-dts-sm-g955n-early-boot.patch",
+      "target": "linux-6.18",
+      "sha256": "2fefe82b92fddc559881329799de2b4f3efc4eb53098ba8ec426d07a1ecadaf3"
+    },
+    {
+      "name": "0002-uniloader-sm-g955n-splash-handoff.patch",
+      "repo_path": "patches/mainline-6.18/0002-uniloader-sm-g955n-splash-handoff.patch",
+      "target": "uniloader",
+      "sha256": "fe523eae5dc8def1e0de3e89a0fac111f8a6bea7ca0e0376d2db9cd59dd39d9a"
+    },
+    {
+      "name": "0006-exynos8895-pinctrl-irq-init.patch",
+      "repo_path": "patches/mainline-6.18/0006-exynos8895-pinctrl-irq-init.patch",
+      "target": "linux-6.18",
+      "sha256": "40bfeb4221119c3bce126b3bc66c0280868cc34bcd7e6d36b09c1bed364939f1"
+    },
+    {
+      "name": "0007-exynos8895-ufs-bringup.patch",
+      "repo_path": "patches/mainline-6.18/0007-exynos8895-ufs-bringup.patch",
+      "target": "linux-6.18",
+      "sha256": "eedab8f9b98a387f3fc2b68a64ffe7099446de22e6353e98fd0d3c1a0a7fd253"
+    },
+    {
+      "name": "0008-exynos8895-ufs-clock-setup.patch",
+      "repo_path": "patches/mainline-6.18/0008-exynos8895-ufs-clock-setup.patch",
+      "target": "linux-6.18",
+      "sha256": "211930cfd81bb831de580e71d10ae9eb66c8ae7fc4eedec0a33aa3e370ae4380"
+    },
+    {
+      "name": "0009-sm-g955n-usb2-device-mode.patch",
+      "repo_path": "patches/mainline-6.18/0009-sm-g955n-usb2-device-mode.patch",
+      "target": "linux-6.18",
+      "sha256": "6d06205935a694e68f5dc540d146955f38895b4507ab378c4d0987d3d2fdc92d"
+    },
+    {
+      "name": "0010-exynos8895-usb-link-clock-request.patch",
+      "repo_path": "patches/mainline-6.18/0010-exynos8895-usb-link-clock-request.patch",
+      "target": "linux-6.18",
+      "sha256": "2309d3e2d56d621bde838babd9bebfbfa3c47db1ebe7fb8eb80d3fd0575e22dd"
+    },
+    {
+      "name": "0011-exynos8895-usb-phy-before-core-reset.patch",
+      "repo_path": "patches/mainline-6.18/0011-exynos8895-usb-phy-before-core-reset.patch",
+      "target": "linux-6.18",
+      "sha256": "ea941b7ecbe11f925a943273d0aa4e622cd9e1c2d41071b62d6a0d8f795564bc"
+    },
+    {
+      "name": "0012-exynos8895-usb-phy-calibration.patch",
+      "repo_path": "patches/mainline-6.18/0012-exynos8895-usb-phy-calibration.patch",
+      "target": "linux-6.18",
+      "sha256": "4ccec77eb7ffa9c8aeb8344f84ba70aad507786ce301bee532d71919c311f961"
+    },
+    {
+      "name": "0013-sm-g955n-max77865-usb2-route.patch",
+      "repo_path": "patches/mainline-6.18/0013-sm-g955n-max77865-usb2-route.patch",
+      "target": "linux-6.18",
+      "sha256": "3aea98fc07daf2cd5a5c0f1c044208d868f26423d9336847edf3264a6ff99b36"
+    },
+    {
+      "name": "0014-exynos8895-ufs-command-sense.patch",
+      "repo_path": "patches/mainline-6.18/0014-exynos8895-ufs-command-sense.patch",
+      "target": "linux-6.18",
+      "sha256": "b1ffd9262086667890174c1b63734b99e3183959ae40b6ac1ddd636da4720c3b"
+    },
+    {
+      "name": "0062-mainline-exynos8895-ufs-hibern8-confirmation.patch",
+      "repo_path": "patches/proposals/0062-mainline-exynos8895-ufs-hibern8-confirmation.patch",
+      "target": "linux-6.18",
+      "sha256": "ac78c7edb6bb0802b3b2f8dbe03c61fd5827fe95a8b4b5dd8553f9848b357829"
+    },
+    {
+      "name": "0064-mainline-exynos8895-ufs-hibern8-clocks.patch",
+      "repo_path": "patches/proposals/0064-mainline-exynos8895-ufs-hibern8-clocks.patch",
+      "target": "linux-6.18",
+      "sha256": "e02a9f05fc0593ba2ed7b4f2c8fecc6989299a45a04382d9df9303d15c303ae5"
+    },
+    {
+      "name": "0065-mainline-exynos8895-ufs-shutdown-mmio.patch",
+      "repo_path": "patches/proposals/0065-mainline-exynos8895-ufs-shutdown-mmio.patch",
+      "target": "linux-6.18",
+      "sha256": "ee1e95042c84275aa8ce935f4570affc6560ca9f9c9c46f28af879c035c241ed"
+    },
+    {
+      "name": "0068-mainline-exynos8895-ufs-hs-b-trial.patch",
+      "repo_path": "patches/proposals/0068-mainline-exynos8895-ufs-hs-b-trial.patch",
+      "target": "linux-6.18",
+      "sha256": "c95567f3fc360a417a8362ac96fbb3daed151c0ce590538a4bed506d0e52cb15"
+    },
+    {
+      "name": "0069-mainline-exynos8895-ufs-native-power-result.patch",
+      "repo_path": "patches/proposals/0069-mainline-exynos8895-ufs-native-power-result.patch",
+      "target": "linux-6.18",
+      "sha256": "f2ea434c973bb2561ec855d8ddffa40e76efc58f1f6940fe1a8d40b21ded2568"
+    },
+    {
+      "name": "0074-mainline-sm-g955n-max77865-battery.patch",
+      "repo_path": "patches/proposals/0074-mainline-sm-g955n-max77865-battery.patch",
+      "target": "linux-6.18",
+      "sha256": "107aaf5940c28a70bdd8298d51bdc5e625b9b6c61a438cc36401108fdd57aece"
+    },
+    {
+      "name": "0075-mainline-exynos8895-wlan-pcie.patch",
+      "repo_path": "patches/proposals/0075-mainline-exynos8895-wlan-pcie.patch",
+      "target": "linux-6.18",
+      "sha256": "b741c6cd44e833073d3131cc11083d378544fcdbdf8a6e70539222e7706eec88"
+    },
+    {
+      "name": "0076-mainline-brcmfmac-bcm4361-pcie.patch",
+      "repo_path": "patches/proposals/0076-mainline-brcmfmac-bcm4361-pcie.patch",
+      "target": "linux-6.18",
+      "sha256": "c232482b0f3e75da082dede44b7e4066a61e0752f2170af13e3dff9203d77f58"
+    },
+    {
+      "name": "0077-mainline-exynos8895-pcie-elbi-ownership.patch",
+      "repo_path": "patches/proposals/0077-mainline-exynos8895-pcie-elbi-ownership.patch",
+      "target": "linux-6.18",
+      "sha256": "90e48aa72e2b134d426d360cfdab1e4c2e89f5f0c822879f7923c495952cb586"
+    },
+    {
+      "name": "0078-mainline-exynos8895-bcm4361-bar-windows.patch",
+      "repo_path": "patches/proposals/0078-mainline-exynos8895-bcm4361-bar-windows.patch",
+      "target": "linux-6.18",
+      "sha256": "5cd2cab770e571966f463979acd8180c256ca9554733d09b51563456e06bdbec"
+    },
+    {
+      "name": "0081-mainline-sm-g955n-secure-camera-reservation.patch",
+      "repo_path": "patches/proposals/0081-mainline-sm-g955n-secure-camera-reservation.patch",
+      "target": "linux-6.18",
+      "sha256": "dd852824571a63a967c4c80e59c227c408bd4f39f8186d0c609163089a971dc3"
+    },
+    {
+      "name": "0093-mainline-exynos8895-ufs-suspend-isolation.patch",
+      "repo_path": "patches/proposals/0093-mainline-exynos8895-ufs-suspend-isolation.patch",
+      "target": "linux-6.18",
+      "sha256": "427311dddab9aead096264615809854ca1bbd3e3082a48b9ee9099cab5f55b16"
+    },
+    {
+      "name": "0105-mainline-exynos8895-ufs-keep-hs-unipro-timers.patch",
+      "repo_path": "patches/proposals/0105-mainline-exynos8895-ufs-keep-hs-unipro-timers.patch",
+      "target": "linux-6.18",
+      "sha256": "8e8af0464722e91d41de776b9484a885d85ee8b8d54734d3d8bb8ccd14e08b6c"
+    },
+    {
+      "name": "0116-mainline-sm-g955n-upper-memory-bank.patch",
+      "repo_path": "patches/proposals/0116-mainline-sm-g955n-upper-memory-bank.patch",
+      "target": "linux-6.18",
+      "sha256": "52e5cdd5397f771f9ff56eaa25691989d1e53eeab61d8c3c2f0bb29240cb59b8"
+    },
+    {
+      "name": "0121-mainline-sm-g955n-brcmfmac-station-firmware.patch",
+      "repo_path": "patches/proposals/0121-mainline-sm-g955n-brcmfmac-station-firmware.patch",
+      "target": "linux-6.18",
+      "sha256": "af1da36537826f742df2adf4871f53e3939534cc4791b82d0a2b0f218c696662"
+    },
+    {
+      "name": "0148-mainline-sm-g955n-battery-charge-status.patch",
+      "repo_path": "patches/proposals/0148-mainline-sm-g955n-battery-charge-status.patch",
+      "target": "linux-6.18",
+      "sha256": "8c6d01356a273526ceb89f8d1ccbecf3c1ccd1495225bc44404c4657ed31cdde"
+    },
+    {
+      "name": "0153-mainline-sm-g955n-battery-current.patch",
+      "repo_path": "patches/proposals/0153-mainline-sm-g955n-battery-current.patch",
+      "target": "linux-6.18",
+      "sha256": "3b631a0364d49bc7ecb9a232f2b121e479de34c89ec9a968ff4f23e309d8c8d0"
+    }
+  ]
+}

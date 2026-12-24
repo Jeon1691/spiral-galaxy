@@ -1,0 +1,118 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/bin
+uid=$(busybox id -u)
+[ "$uid" = 10001 ] || { printf 'ERR NONROOT_REQUIRED\n'; exit 77; }
+boot_mode() {
+  mode=RAM_ONLY
+  if [ -r /run/spiral-diag/boot-mode ]; then
+    IFS= read -r m < /run/spiral-diag/boot-mode || :
+    case "$m" in DISK_OVERLAY|DISK_RO|RAM_ONLY) mode=$m;; esac
+  fi
+  printf '%s' "$mode"
+}
+case "${SSH_ORIGINAL_COMMAND:-status}" in
+  status)
+    printf 'SPIRAL_SSH_OK DEBIAN=12 ARCH=%s KERNEL=%s UID=10001 %s\n' "$(uname -m)" "$(uname -r)" "$(boot_mode)"
+    ;;
+  boot-info)
+    bid=UNAVAILABLE
+    [ -r /proc/sys/kernel/random/boot_id ] && IFS= read -r bid < /proc/sys/kernel/random/boot_id || :
+    bcnt=0
+    [ -r /run/spiral-diag/boot-count ] && IFS= read -r bcnt < /run/spiral-diag/boot-count || :
+    auto=PENDING
+    [ -r /run/spiral-diag/autostart ] && IFS= read -r auto < /run/spiral-diag/autostart || :
+    fix=UNAVAILABLE
+    [ -r /run/spiral-diag/fixture-sha256 ] && IFS= read -r fix < /run/spiral-diag/fixture-sha256 || :
+    prof=UNAVAILABLE
+    [ -r /run/spiral-loopback-content/profile.txt ] && IFS= read -r prof < /run/spiral-loopback-content/profile.txt || :
+    hlth=UNAVAILABLE
+    [ -r /run/spiral-loopback-content/health.txt ] && IFS= read -r hlth < /run/spiral-loopback-content/health.txt || :
+    printf 'BOOT_ID=%s\nBOOT_MODE=%s\nBOOT_COUNT=%s\nAUTOSTART=%s\nOVERLAY_PROFILE=%s\nOVERLAY_HEALTH=%s\nFIXTURE_SHA256=%s\n' \
+      "$bid" "$(boot_mode)" "$bcnt" "$auto" "$prof" "$hlth" "$fix"
+    ;;
+  smoke)
+    exec /usr/bin/spiral-arm64-smoke
+    ;;
+  ramcheck)
+    p=$(busybox mktemp /tmp/spiral-check.XXXXXX)
+    trap 'busybox rm -f "$p"' EXIT HUP INT TERM
+    printf '%s\n' SPIRAL_RAM_SENTINEL >"$p"
+    IFS= read -r sample <"$p"
+    [ "$sample" = SPIRAL_RAM_SENTINEL ]
+    busybox rm -f "$p"
+    [ ! -e "$p" ]
+    printf 'SPIRAL_RAM_RW_CLEANUP_OK UID=%s\n' "$uid"
+    ;;
+  userdata-audit) exec /usr/bin/spiral-userdata-audit ;;
+  ufs-info)
+    if [ -r /run/spiral-diag/ufs-link ] && [ -s /run/spiral-diag/ufs-link ]; then
+      busybox cat /run/spiral-diag/ufs-link
+    else
+      printf 'UFS_INFO_UNAVAILABLE\n'
+    fi
+    ;;
+  net-info)
+    if [ -d /sys/class/net/wlan0 ]; then
+      for a in operstate carrier; do
+        [ -r "/sys/class/net/wlan0/$a" ] && printf 'WLAN_%s=%s\n' "$a" "$(busybox cat "/sys/class/net/wlan0/$a")" || :
+      done
+      for a in rx_packets tx_packets rx_bytes tx_bytes rx_dropped tx_dropped rx_errors tx_errors; do
+        [ -r "/sys/class/net/wlan0/statistics/$a" ] && printf 'WLAN_%s=%s\n' "$a" "$(busybox cat "/sys/class/net/wlan0/statistics/$a")" || :
+      done
+    else
+      printf 'WLAN_INTERFACE=ABSENT\n'
+    fi
+    busybox grep -E '^(Node 0, zone|        present)' /proc/zoneinfo 2>/dev/null || :
+    ;;
+  usb-state)
+    if [ -r /run/spiral-usb.status ]; then busybox cat /run/spiral-usb.status; else printf 'USB_STATUS_PENDING\n'; fi
+    ;;
+  power)
+    seen=0
+    for d in /sys/class/power_supply/*; do
+      [ -r "$d/type" ] || continue
+      IFS= read -r type < "$d/type" || continue
+      [ "$type" = Battery ] || continue
+      for attr in capacity status voltage_now current_now current_avg temp; do
+        [ -r "$d/$attr" ] || continue
+        IFS= read -r value 2>/dev/null < "$d/$attr" || continue
+        printf 'POWER_%s=%s\n' "$attr" "$value"
+        seen=1
+      done
+    done
+    for kind in wired wireless; do
+      d=/sys/class/power_supply/max77865-$kind
+      for a in online status; do
+        if [ -r "$d/$a" ] && IFS= read -r val 2>/dev/null <"$d/$a"; then
+          printf 'POWER_%s_%s=%s\n' "$kind" "$a" "$val"
+        fi
+      done
+    done
+    for c in /sys/bus/i2c/devices/*-0069; do
+      [ -r "$c/chg_details_raw" ] || continue
+      for a in chg_details_raw chg_cnfg00_raw wdt_kicks; do
+        if [ -r "$c/$a" ] && IFS= read -r val 2>/dev/null <"$c/$a"; then
+          printf 'POWER_%s=%s\n' "$a" "$val"
+        fi
+      done
+      break
+    done
+    if [ "$seen" = 0 ]; then printf 'POWER_TELEMETRY=UNAVAILABLE\n'; fi
+    ;;
+  wifi-config|rootfs-upload) exec /usr/bin/spiral-inbox "$SSH_ORIGINAL_COMMAND" ;;
+  release-upload|release-status)
+    IFS=' ' read -r peer peer_port local local_port <<END
+${SSH_CONNECTION:-}
+END
+    case "$local" in fe80::53:47ff:fe95:5002|fe80::53:47ff:fe95:5002%usb0) ;; *) exit 77;; esac
+    [ "$local_port" = 2222 ] || exit 77
+    if [ "$SSH_ORIGINAL_COMMAND" = release-upload ]; then exec /usr/bin/spiral-inbox release-upload; fi
+    if [ -r /run/spiral-diag/release ]; then busybox cat /run/spiral-diag/release; else printf 'SUPERVISOR_PENDING\n'; fi
+    ;;
+  wifi|rootfs|autostart)
+    f=/run/spiral-diag/$SSH_ORIGINAL_COMMAND
+    if [ -r "$f" ]; then IFS= read -r x <"$f"; printf '%s\n' "$x"; else printf 'SUPERVISOR_PENDING\n'; fi
+    ;;
+  *) printf 'SPIRAL_COMMAND_DENIED\n'; exit 64 ;;
+esac

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SpiralGalaxy SM-G955N (dream2lteks / Exynos 8895) R25 kernel config fragment
+# Apply on top of Linux 6.18 arm64 defconfig + Exynos 8895 bring-up options.
+
+CONFIG_LOCALVERSION="-spiral-g955n-r25"
+
+# Critical for 4 GiB DRAM (0x880000000 upper bank) + 32-bit PCIe DMA (BCM4361 brcmfmac)
+CONFIG_ZONE_DMA32=y
+CONFIG_SWIOTLB=y
+
+# UFS storage (HS-B 2-lane) + guarded sd.c write window
+CONFIG_SCSI_UFSHCD=y
+CONFIG_SCSI_UFSHCD_PLATFORM=y
+CONFIG_SCSI_UFS_EXYNOS=y
+CONFIG_PHY_SAMSUNG_UFS=y
+# CONFIG_SCSI_DEBUG is not set
+
+# Sealed rootfs + bounded ext4 overlay + loop
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_BLK_DEV_LOOP_MIN_COUNT=8
+CONFIG_EXT4_FS=y
+CONFIG_OVERLAY_FS=y
+
+# Onboard WLAN PCIe + Broadcom BCM4361 (modular for controlled bring-up)
+CONFIG_PCI=y
+CONFIG_PCI_MSI=y
+CONFIG_PCI_EXYNOS8895_WLAN=m
+CONFIG_CFG80211=m
+CONFIG_WLAN=y
+CONFIG_WLAN_VENDOR_BROADCOM=y
+CONFIG_BRCMFMAC=m
+CONFIG_BRCMFMAC_PCIE=y
+
+# USB peripheral diagnostics gadget (CDC ACM + ECM)
+CONFIG_USB_DWC3=y
+CONFIG_USB_DWC3_GADGET=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_ACM=y
+CONFIG_USB_CONFIGFS_ECM=y
+
+# MAX77865 battery fuel gauge + charger input WDT keepalive
+CONFIG_POWER_SUPPLY=y
+CONFIG_BATTERY_MAX17042=y
+
+# Simple framebuffer early boot console (1440x2960 handoff from uniLoader)
+CONFIG_DRM=y
+CONFIG_DRM_SIMPLEDRM=y
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_FONT_TER16x32=y

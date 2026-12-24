@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "manufacturer": "example-labs",
+  "devices": [
+    {
+      "id": {
+        "manufacturer": "example-labs",
+        "model": "SM-G950N",
+        "market": "KR"
+      },
+      "family": "synthetic-phone",
+      "soc": "synthetic-soc",
+      "arch": "aarch64",
+      "native_debian": {
+        "level": "catalog-only",
+        "sources": []
+      },
+      "identity_sources": []
+    }
+  ]
+}

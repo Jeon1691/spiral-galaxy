@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/bin
+umask 077
+profile=/run/spiral-private/verified-disk-profile
+if [ -s "$profile/hostkey" ]; then
+    busybox mv "$profile/hostkey" /run/host-ed25519
+else
+    dropbearkey -t ed25519 -f /run/host-ed25519 >/dev/null
+fi
+dropbearkey -y -f /run/host-ed25519 | busybox awk '$1=="ssh-ed25519" {print $1,$2}' > /run/ssh-host.pub
+[ -s /run/ssh-host.pub ]

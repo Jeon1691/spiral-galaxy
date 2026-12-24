@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "manufacturer": "samsung",
+  "devices": [
+    {
+      "id": {
+        "manufacturer": "samsung",
+        "model": "SM-G950N",
+        "market": "KR"
+      },
+      "family": "galaxy-s8",
+      "soc": "exynos8895",
+      "arch": "aarch64",
+      "native_debian": {
+        "level": "external-report",
+        "sources": [
+          "https://github.com/roufsweb/galaxy-s8"
+        ]
+      },
+      "identity_sources": [
+        "https://www.samsung.com/sec/support/model/SM-G950NZBASKO/"
+      ]
+    },
+    {
+      "id": {
+        "manufacturer": "samsung",
+        "model": "SM-G988N",
+        "market": "KR"
+      },
+      "family": "galaxy-s20-ultra",
+      "soc": "sm8250",
+      "arch": "aarch64",
+      "native_debian": {
+        "level": "catalog-only",
+        "sources": []
+      },
+      "identity_sources": [
+        "https://www.samsung.com/sec/support/model/SM-G988NZAAKOD/"
+      ]
+    }
+  ]
+}

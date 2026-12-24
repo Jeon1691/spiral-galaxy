@@ -1,0 +1,298 @@
+use spiral_catalog::{Catalog, DeviceId, Error, EvidenceLevel};
+use std::path::Path;
+
+const SAMSUNG: &str = include_str!("../../../catalog/ports/samsung.json");
+const EXAMPLE: &str = include_str!("../../../fixtures/catalog/example-labs.json");
+
+fn id(manufacturer: &str, model: &str, market: &str) -> DeviceId {
+    DeviceId {
+        manufacturer: manufacturer.to_owned(),
+        model: model.to_owned(),
+        market: market.to_owned(),
+    }
+}
+
+#[test]
+fn loads_only_real_catalog_records_without_confirming_support() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/ports");
+    let catalog = Catalog::from_directory(&path).unwrap();
+    let s8 = catalog.exact(&id("samsung", "SM-G950N", "KR")).unwrap();
+    let s20 = catalog.exact(&id("samsung", "SM-G988N", "KR")).unwrap();
+    assert_eq!(s8.native_debian.level, EvidenceLevel::ExternalReport);
+    assert_eq!(s20.native_debian.level, EvidenceLevel::CatalogOnly);
+    assert!(catalog
+        .exact(&id("example-labs", "SM-G950N", "KR"))
+        .is_none());
+}
+
+#[test]
+fn adds_another_vendor_without_dispatch_code_and_keeps_model_ids_separate() {
+    let catalog = Catalog::from_manifests([SAMSUNG, EXAMPLE]).unwrap();
+    assert_eq!(
+        catalog
+            .exact(&id("example-labs", "SM-G950N", "KR"))
+            .unwrap()
+            .soc,
+        "synthetic-soc"
+    );
+    assert_eq!(
+        catalog.exact(&id("samsung", "SM-G950N", "KR")).unwrap().soc,
+        "exynos8895"
+    );
+}
+
+#[test]
+fn never_falls_back_to_family_other_market_or_unknown_variant() {
+    let catalog = Catalog::from_manifests([SAMSUNG]).unwrap();
+    for input in [
+        id("samsung", "SM-G988B", "KR"),
+        id("samsung", "SM-G988N", "GLOBAL"),
+        id("samsung", "galaxy-s20-ultra", "KR"),
+        id("a-different-vendor", "SM-G988N", "KR"),
+    ] {
+        assert!(
+            catalog.exact(&input).is_none(),
+            "unexpected match: {input:?}"
+        );
+    }
+}
+
+#[test]
+fn rejects_duplicate_identity_across_manifests() {
+    assert_eq!(
+        Catalog::from_manifests([SAMSUNG, SAMSUNG]).unwrap_err(),
+        Error::Duplicate(id("samsung", "SM-G950N", "KR"))
+    );
+}
+
+#[test]
+fn rejects_misfiled_manufacturer() {
+    let invalid = modified(
+        "/devices/0/id/manufacturer",
+        serde_json::json!("another-vendor"),
+    );
+    assert_eq!(
+        Catalog::from_manifests([invalid.as_str()]).unwrap_err(),
+        Error::InvalidField {
+            device_index: Some(0),
+            field: "id.manufacturer"
+        }
+    );
+}
+
+#[test]
+fn rejects_unknown_schema_and_write_metadata() {
+    let wrong_version = EXAMPLE.replace("\"schema\": 1", "\"schema\": 2");
+    assert_eq!(
+        Catalog::from_manifests([wrong_version.as_str()]).unwrap_err(),
+        Error::UnsupportedSchema(2)
+    );
+    let write_field = EXAMPLE.replacen("\"family\":", "\"install\": true, \"family\":", 1);
+    assert!(matches!(
+        Catalog::from_manifests([write_field.as_str()]),
+        Err(Error::Json(_))
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn discovers_added_manufacturer_file_without_changing_the_library() {
+    use std::{
+        fs,
+        os::unix::fs::symlink,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("spiral-catalog-{}-{stamp}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("samsung.json"), SAMSUNG).unwrap();
+    fs::write(dir.join("example-labs.json"), EXAMPLE).unwrap();
+    fs::write(dir.join("not-a-manifest.txt"), "invalid").unwrap();
+    symlink(dir.join("not-a-manifest.txt"), dir.join("ignore.json")).unwrap();
+    let result = Catalog::from_directory(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+    let catalog = result.unwrap();
+    assert!(catalog.exact(&id("samsung", "SM-G950N", "KR")).is_some());
+    assert!(catalog
+        .exact(&id("example-labs", "SM-G950N", "KR"))
+        .is_some());
+}
+
+fn modified(pointer: &str, value: serde_json::Value) -> String {
+    let mut input: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+    *input.pointer_mut(pointer).expect(pointer) = value;
+    input.to_string()
+}
+
+#[test]
+fn rejects_noncanonical_model_and_market_on_load() {
+    for (pointer, value) in [
+        ("/devices/0/id/model", "sm-g950n"),
+        ("/devices/0/id/market", "kr"),
+        ("/devices/0/id/model", " SM-G950N"),
+        ("/devices/0/id/model", "SM/G950N"),
+    ] {
+        let input = modified(pointer, serde_json::json!(value));
+        assert!(
+            Catalog::from_manifests([input.as_str()]).is_err(),
+            "{pointer}: {value}"
+        );
+    }
+}
+
+#[test]
+fn does_not_coerce_lowercase_queries() {
+    let catalog = Catalog::from_manifests([SAMSUNG]).unwrap();
+    assert!(catalog.exact(&id("samsung", "sm-g950n", "KR")).is_none());
+    assert!(catalog.exact(&id("samsung", "SM-G950N", "kr")).is_none());
+}
+
+#[test]
+fn keeps_identification_sources_out_of_native_debian_evidence() {
+    let catalog = Catalog::from_manifests([SAMSUNG]).unwrap();
+    let s20 = catalog.exact(&id("samsung", "SM-G988N", "KR")).unwrap();
+    assert!(s20.native_debian.sources.is_empty());
+    assert_eq!(s20.identity_sources.len(), 1);
+    let input = modified(
+        "/devices/0/native_debian/sources",
+        serde_json::json!(["https://example.invalid/model"]),
+    );
+    assert!(Catalog::from_manifests([input.as_str()]).is_err());
+}
+
+#[test]
+fn rejects_empty_or_unusable_sources_for_external_reports() {
+    for sources in [
+        serde_json::json!([]),
+        serde_json::json!([" "]),
+        serde_json::json!(["https://"]),
+        serde_json::json!(["file:///model"]),
+        serde_json::json!(["https://example.invalid/source", ""]),
+    ] {
+        let input = modified(
+            "/devices/0/native_debian",
+            serde_json::json!({"level":"external-report", "sources":sources}),
+        );
+        assert!(
+            Catalog::from_manifests([input.as_str()]).is_err(),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn rejects_empty_manifest_and_malformed_platform_metadata() {
+    for (pointer, value) in [
+        ("/devices", serde_json::json!([])),
+        ("/manufacturer", serde_json::json!("Samsung")),
+        ("/devices/0/family", serde_json::json!("Mixed Case")),
+        ("/devices/0/soc", serde_json::json!("")),
+        ("/devices/0/arch", serde_json::json!("x86_64")),
+    ] {
+        let input = modified(pointer, value);
+        assert!(
+            Catalog::from_manifests([input.as_str()]).is_err(),
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
+fn rejects_unknown_fields_at_each_manifest_level() {
+    for pointer in [
+        "",
+        "/devices/0",
+        "/devices/0/id",
+        "/devices/0/native_debian",
+    ] {
+        let mut input: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+        input
+            .pointer_mut(pointer)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".into(), serde_json::json!(true));
+        assert!(
+            matches!(
+                Catalog::from_manifests([input.to_string().as_str()]),
+                Err(Error::Json(_))
+            ),
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
+fn rejects_invalid_identity_reference_without_promoting_a_record() {
+    let input = modified(
+        "/devices/0/identity_sources",
+        serde_json::json!(["https:///missing-host"]),
+    );
+    assert_eq!(
+        Catalog::from_manifests([input.as_str()]).unwrap_err(),
+        Error::InvalidField {
+            device_index: Some(0),
+            field: "identity_sources"
+        }
+    );
+}
+
+#[test]
+fn directory_errors_identify_file_and_failed_rule() {
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("spiral-errors-{}-{stamp}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let wrong_name = dir.join("other.json");
+    fs::write(&wrong_name, EXAMPLE).unwrap();
+    let wrong_name_result = Catalog::from_directory(&dir);
+    fs::remove_file(&wrong_name).unwrap();
+
+    let path = dir.join("example-labs.json");
+    fs::write(
+        &path,
+        modified("/devices/0/id/market", serde_json::json!("kr")),
+    )
+    .unwrap();
+    let wrong_market_result = Catalog::from_directory(&dir);
+    fs::write(&path, "{").unwrap();
+    let malformed_result = Catalog::from_directory(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(
+        wrong_name_result.unwrap_err(),
+        Error::File {
+            path: wrong_name,
+            error: Box::new(Error::InvalidField {
+                device_index: None,
+                field: "manufacturer (must match the file name)"
+            }),
+        }
+    );
+    let err = wrong_market_result.unwrap_err();
+    assert_eq!(
+        err,
+        Error::File {
+            path: path.clone(),
+            error: Box::new(Error::InvalidField {
+                device_index: Some(0),
+                field: "id.market"
+            })
+        }
+    );
+    assert!(err
+        .to_string()
+        .contains("example-labs.json: invalid devices[0].id.market"));
+    assert!(matches!(malformed_result.unwrap_err(), Error::File {
+        path: found, error
+    } if found == path && matches!(*error, Error::Json(_))));
+}

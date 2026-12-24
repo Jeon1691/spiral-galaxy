@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/bin
+umask 077
+private=/run/spiral-private
+busybox mkdir -p "$private" /run/spiral-diag
+busybox chmod 700 "$private"
+busybox chmod 755 /run/spiral-diag
+status() { printf '%s
+' "$1" > /run/spiral-diag/autostart; busybox chmod 644 /run/spiral-diag/autostart; }
+fallback() { status "DISK_AUTOSTART_FALLBACK_$1"; exit 0; }
+n=0
+until a=$(/usr/bin/spiral-userdata-audit); do
+  n=$((n+1)); [ "$n" -lt 4 ] || fallback TARGET_NOT_CONFIRMED
+  sleep 1
+done
+[ "$a" = 'USERDATA_AUDIT_OK DEVICE=sda24 START_512B=9956352 SIZE_512B=239894528 UFS_READ_ONLY NO_MOUNT' ] || fallback GEOMETRY_MISMATCH
+[ -b /dev/sda24 ] && [ ! -L /dev/sda24 ] || fallback NOT_BLOCK_DEVICE
+lower=$(losetup --read-only --find --show --sector-size 4096 --sizelimit 805310464 /dev/sda24) || fallback ROOT_LOOP_NOT_AVAILABLE
+if /usr/bin/spiral-activate-sealed-root "$lower"; then
+    if /usr/bin/spiral-try-persistent-overlay; then
+        status DISK_DEBIAN_PROFILE_AND_BOUNDED_OVERLAY_READY
+    else
+        status DISK_DEBIAN_AND_PROFILE_READY_READ_ONLY
+    fi
+else
+    code=$?
+    losetup -d "$lower" 2>/dev/null || :
+    fallback "SEAL_OR_DEPLOYMENT_STAGE_$code"
+fi

@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/bin:/bin
+echo 'SPIRALGALAXY_EARLY_USERSPACE'
+. /etc/os-release
+printf 'DEBIAN=%s ARCH=%s\n' "$VERSION_ID" "$(uname -m)"
+usb_control=/run/spiral-usb-control
+# Establish a private writable mount first; the public sysfs view stays read-only.
+busybox mkdir -m 0700 "$usb_control"
+busybox mkdir "$usb_control/sys"
+mount -t sysfs -o rw,nosuid,nodev,noexec sysfs "$usb_control/sys"
+mount --bind "$usb_control/sys" /sys
+mount -o remount,bind,ro,nosuid,nodev,noexec /sys
+model=
+if [ -r /sys/firmware/devicetree/base/model ]; then
+  IFS= read -r model < /sys/firmware/devicetree/base/model || :
+fi
+if [ "$model" = 'Samsung Galaxy S8+ (SM-G955N)' ] &&
+   [ -r /sys/firmware/devicetree/base/compatible ] &&
+   printf 'samsung,dream2lteks\000samsung,exynos8895\000' | cmp -s - /sys/firmware/devicetree/base/compatible; then
+  echo 'G955N_MODEL_TREE_MATCH_ONLY'
+  echo 'NO_STORAGE_WRITES'
+  mount -t proc -o nosuid,nodev,noexec proc /proc
+  for x in all default; do
+    printf '0\n' > "/proc/sys/net/ipv6/conf/$x/accept_ra"
+    printf '0\n' > "/proc/sys/net/ipv6/conf/$x/autoconf"
+  done
+  mount -o remount,ro /proc
+  mount -t devtmpfs -o nosuid,noexec devtmpfs /dev
+  [ -c /dev/null ]
+  busybox mkdir -p /run/spiral-diag
+  busybox chmod 755 /run/spiral-diag
+  echo 'SPIRAL_STAGE_AUTOSTART'
+  /usr/bin/spiral-autostart-from-userdata || echo DISK_AUTOSTART_HELPER_FAILED
+  (busybox dmesg 2>/dev/null | busybox grep -iE 'ufshcd|exynos-ufs|PA_PWRMODE|HS PHY|Hibern8|FAST series|SLOW' | busybox head -n 20 > /run/spiral-diag/ufs-link && busybox grep -E '^(MemTotal|MemAvailable):' /proc/meminfo >> /run/spiral-diag/ufs-link && busybox chmod 644 /run/spiral-diag/ufs-link) || :
+  if [ -s /run/spiral-diag/ufs-link ]; then
+    busybox grep -iE 'FAST series|SLOW|HS PHY|PA_PWRMODE' /run/spiral-diag/ufs-link || :
+  fi
+  [ -r /run/spiral-diag/autostart ] && printf 'SPIRAL_AUTOSTART=%s\n' "$(busybox cat /run/spiral-diag/autostart)"
+  [ -r /run/spiral-diag/boot-mode ] && printf 'SPIRAL_BOOT_MODE=%s\n' "$(busybox cat /run/spiral-diag/boot-mode)"
+  [ -r /run/spiral-diag/boot-count ] && printf 'SPIRAL_BOOT_COUNT=%s\n' "$(busybox cat /run/spiral-diag/boot-count)"
+  /usr/bin/spiral-host-key
+  /usr/bin/spiral-ram-supervisor &
+  echo 'SPIRAL_STAGE_USB_DIAG'
+  /usr/bin/usb-diag || echo 'SPIRAL_USB_FALLBACK_DISPLAY_ONLY'
+else
+  echo 'SPIRALGALAXY_DEVICE_DENIED'
+fi
+echo 'NO_STORAGE_WRITES'
+while :; do sleep 60; done

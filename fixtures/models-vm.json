@@ -1,0 +1,6 @@
+{"schema":1,"models":[
+  {"model":"TEST-G950N","codename":"test-dreamlte","soc":"test-exynos","region":"TEST-KR","state":"synthetic-vm","mode":"native-debian","verified_builds":["TEST-V1"],"artifacts":[{"build":"TEST-V1","id":"fixture:g950n-v1"}]},
+  {"model":"TEST-G950F","codename":"test-dreamlte","soc":"test-exynos","region":"TEST-GL","state":"synthetic-vm","mode":"native-debian","verified_builds":["TEST-V1"],"artifacts":[{"build":"TEST-V1","id":"fixture:g950f-v1"}]},
+  {"model":"TEST-T570","codename":"test-tab-wifi","soc":"test-exynos","region":"TEST-WIFI","state":"synthetic-vm","mode":"native-debian","verified_builds":["TEST-V1"],"artifacts":[{"build":"TEST-V1","id":"fixture:t570-v1"}]},
+  {"model":"TEST-T575","codename":"test-tab-lte","soc":"test-exynos","region":"TEST-LTE","state":"synthetic-vm","mode":"native-debian","verified_builds":["TEST-V1"],"artifacts":[{"build":"TEST-V1","id":"fixture:t575-v1"}]}
+]}
