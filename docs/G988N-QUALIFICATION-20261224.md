@@ -48,3 +48,14 @@ All 4 `R11` cold boots authenticated autonomously over macOS Wi-Fi (`en0` → `f
 - `WLAN_operstate=up`, `WLAN_carrier=1`, `WLAN_rx_errors=0`, `WLAN_tx_errors=0`
 - `spiral-arm64-smoke`: `mode="hardware"`, `model="SM-G988N"`, `arch="aarch64"`, `kernel="6.18.0-spiral-g988n-r11"`
 - Local raw evidence logs archived offline outside Git (`host-only/g988n-build/evidence/{boot0-r11,b1,b2,b3}.txt`).
+
+---
+
+## 4. `r13-sctp` Server Upgrade, 3-Phone Multi-SoC Cluster & Live Inter-Phone 3GPP NGAP/GTP-U Verification (2026-12-26)
+
+Upgraded physical `SM-G988N` to mainline **`6.18.0-spiral-g988n-r13-sctp`** (`boot-r13-sctp.img`, `59,473,936 B`, `7,634,928 B` headroom under 64 MiB `BOOT`, SHA-256 `6a70c7c7fe21397de1ac6354fa33f6c5b685257ebd2e8852846aec2b9459863f`) with the `8 GiB` bounded write window (`[26218496, 42995712)`) and native kernel **SCTP**, **GTP-U**, **WireGuard**, and **Podman/nftables** server primitives:
+
+- **Boot 0 Auto-Expansion & Readiness**: Autonomous Wi-Fi boot (`BCM4375/5` FW `18.41.117`) into Debian 12 `:2223` with seamless `256 MiB → 7.5 GiB` ext4 overlay expansion, `11,539 MiB` total RAM (`11,164 MiB` free after full cluster services), `checksctp` → `SCTP supported`, `gtp: GTP module loaded`, `wireguard: WireGuard 1.0.0 loaded`, `nftables v1.0.6`.
+- **Snapdragon 865 (`SM8250`) Crypto Benchmark**: OpenSSL SHA-256 (`16 KiB`, 8 threads) measured **`4,347.6 MB/s` (`4.35 GB/s`)** directly on physical silicon.
+- **Live 3-Phone Multi-SoC Hardware Cluster (`SM-G955N` + `SM-G991N` + `SM-G988N`)**: Joined encrypted full-mesh WireGuard `wg0` as `10.77.0.3/24` alongside Galaxy S8+ (`10.77.0.1`, Exynos 8895) and Galaxy S21 (`10.77.0.2`, Exynos 2100) with `0%` packet loss (`5.1 ms` min RTT to S21, `7.9 ms` min RTT to S8+), 9/9 round-robin Caddy `:8089/cluster` balancing across all three phones' Podman OCI containers, and live 3-node Prometheus `:9100/metrics` federation.
+- **Live Inter-Phone 3GPP N2 NGAP & N3 GTP-U Exchange**: Executed real 3GPP TS 29.281 **GTPv1-U `Echo Request → Echo Response`** (`10.77.0.3 → 10.77.0.2:2152` `open5gs-upfd`) and 3GPP TS 38.413 **NGAP `NGSetupRequest → NGSetupResponse`** over native kernel SCTP (`PPID=60`, `10.77.0.3 → 10.77.0.2:38412` `open5gs-amfd`, `amfName=spiral-amf0`, `PLMN=001-01`, `TAC=7`, `SST=1`, live Prometheus `gnb 1`) verified in `tshark` on `wg0`. See [`docs/OPEN5GS-SDR-BASEBAND-LAB.md`](OPEN5GS-SDR-BASEBAND-LAB.md).

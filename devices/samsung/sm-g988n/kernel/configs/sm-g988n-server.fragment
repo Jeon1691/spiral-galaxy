@@ -4,7 +4,7 @@
 # Caddy, Podman OCI containers, WireGuard mesh, nftables, Prometheus node_exporter,
 # cgroups v2, namespaces, seccomp, and interactive DRM/evdev UI).
 
-CONFIG_LOCALVERSION="-spiral-g988n-r12-server"
+CONFIG_LOCALVERSION="-spiral-g988n-r13-sctp"
 
 # Server primitives: timers, PTYs, IPC/POSIX mqueue, cgroups v2, namespaces, seccomp, BPF
 CONFIG_POSIX_TIMERS=y
