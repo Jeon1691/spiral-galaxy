@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "nixos-arm64",
+  "name": "NixOS / Nix ARM64 Rootfs",
+  "distro_id": "nixos",
+  "version_id": "24.11",
+  "codename": "vicuna",
+  "arch": "aarch64",
+  "libc": "glibc",
+  "package_manager": "nix",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/nixos/nix:latest",
+    "native_method": "tarball",
+    "mirror": "https://hydra.nixos.org/job/nixos/release-24.11/nixos.sd_image.aarch64-linux/latest",
+    "packages": []
+  }
+}

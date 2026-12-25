@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "void-arm64-musl",
+  "name": "Void Linux ARM64 (musl / xbps)",
+  "distro_id": "void",
+  "version_id": "rolling",
+  "codename": "rolling-musl",
+  "arch": "aarch64",
+  "libc": "musl",
+  "package_manager": "xbps",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "ghcr.io/void-linux/void-musl-full:latest",
+    "native_method": "xbps-install",
+    "mirror": "https://repo-default.voidlinux.org/current/musl",
+    "packages": ["ca-certificates", "curl", "e2fsprogs", "iproute2", "nftables", "openssh", "wireguard-tools"]
+  }
+}

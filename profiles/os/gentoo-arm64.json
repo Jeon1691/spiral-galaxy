@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "gentoo-arm64",
+  "name": "Gentoo Linux Stage3 ARM64 (Portage)",
+  "distro_id": "gentoo",
+  "version_id": "rolling",
+  "codename": "stage3",
+  "arch": "aarch64",
+  "libc": "glibc",
+  "package_manager": "portage",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/gentoo/stage3:arm64-openrc",
+    "native_method": "tarball",
+    "mirror": "https://distfiles.gentoo.org/releases/arm64/autobuilds/latest-stage3-arm64-openrc.txt",
+    "packages": []
+  }
+}

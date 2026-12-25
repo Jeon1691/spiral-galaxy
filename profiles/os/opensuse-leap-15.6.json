@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "opensuse-leap-15.6",
+  "name": "openSUSE Leap 15.6 ARM64",
+  "distro_id": "opensuse-leap",
+  "version_id": "15.6",
+  "codename": "15.6",
+  "arch": "aarch64",
+  "libc": "glibc",
+  "package_manager": "zypper",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "registry.opensuse.org/opensuse/leap:15.6",
+    "native_method": "zypper-root",
+    "mirror": "https://download.opensuse.org/distribution/leap/15.6/repo/oss/",
+    "packages": ["ca-certificates", "curl", "e2fsprogs", "iproute2", "nftables", "openssh", "procps", "wireguard-tools"]
+  }
+}

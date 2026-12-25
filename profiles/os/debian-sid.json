@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "debian-sid",
+  "name": "Debian Sid (unstable rolling) ARM64",
+  "distro_id": "debian",
+  "version_id": "sid",
+  "codename": "sid",
+  "arch": "arm64",
+  "libc": "glibc-multiarch",
+  "package_manager": "apt",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/library/debian:sid-slim",
+    "native_method": "debootstrap",
+    "mirror": "https://deb.debian.org/debian",
+    "packages": ["apt", "ca-certificates", "curl", "e2fsprogs", "iproute2", "nftables", "openssh-server", "procps", "wireguard-tools"]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "opensuse-tumbleweed",
+  "name": "openSUSE Tumbleweed ARM64 (rolling)",
+  "distro_id": "opensuse-tumbleweed",
+  "version_id": "rolling",
+  "codename": "tumbleweed",
+  "arch": "aarch64",
+  "libc": "glibc",
+  "package_manager": "zypper",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "registry.opensuse.org/opensuse/tumbleweed:latest",
+    "native_method": "zypper-root",
+    "mirror": "https://download.opensuse.org/ports/aarch64/tumbleweed/repo/oss/",
+    "packages": ["ca-certificates", "curl", "e2fsprogs", "iproute2", "nftables", "openssh-server", "procps", "wireguard-tools"]
+  }
+}

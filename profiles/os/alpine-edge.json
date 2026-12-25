@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "alpine-edge",
+  "name": "Alpine Linux edge (rolling) ARM64 (musl)",
+  "distro_id": "alpine",
+  "version_id": "edge",
+  "codename": "edge",
+  "arch": "aarch64",
+  "libc": "musl",
+  "package_manager": "apk",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": false,
+  "bootstrap": {
+    "oci_image": "docker.io/library/alpine:edge",
+    "native_method": "apk-minirootfs",
+    "mirror": "https://dl-cdn.alpinelinux.org/alpine/edge",
+    "packages": ["apk-tools", "busybox", "ca-certificates", "curl", "e2fsprogs", "e2fsprogs-extra", "iproute2", "nftables", "openssh-server", "wireguard-tools"]
+  }
+}

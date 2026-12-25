@@ -32,8 +32,15 @@ OCI_RE = re.compile(r"^[A-Za-z0-9._:/@-]{3,160}$")
 URL_RE = re.compile(r"^https?://[A-Za-z0-9._:/%+-]{3,200}$")
 MARKER_RE = re.compile(r"^(spiral-rootfs-v2|spiral-linux-storage-v2|spiral-[a-z0-9][a-z0-9._-]{1,31}-storage-v[12])$")
 ALLOWED_LIBC = {"glibc-multiarch", "glibc", "musl"}
-ALLOWED_PKG_MGR = {"apt", "apk", "dnf", "pacman", "custom"}
-ALLOWED_NATIVE_METHODS = {"debootstrap", "apk-minirootfs", "dnf-installroot", "tarball"}
+ALLOWED_PKG_MGR = {"apt", "apk", "dnf", "zypper", "pacman", "xbps", "portage", "nix", "custom"}
+ALLOWED_NATIVE_METHODS = {
+    "debootstrap",
+    "apk-minirootfs",
+    "dnf-installroot",
+    "zypper-root",
+    "xbps-install",
+    "tarball",
+}
 ALLOWED_ARCH = {"arm64", "aarch64"}
 
 
@@ -173,9 +180,21 @@ def _pkg_install_snippet(cfg: dict[str, Any]) -> str:
     if pm == "apk":
         return f"apk update && apk add --no-cache {pkgs}"
     if pm == "dnf":
-        return f"dnf -y install --setopt=install_weak_deps=False {pkgs} && dnf clean all"
+        return (
+            "if command -v microdnf >/dev/null 2>&1; then "
+            f"microdnf -y install --nodocs --setopt=install_weak_deps=0 {pkgs} && microdnf clean all; "
+            "else "
+            f"dnf -y install --setopt=install_weak_deps=False {pkgs} && dnf clean all; "
+            "fi"
+        )
+    if pm == "zypper":
+        return f"zypper --non-interactive --no-gpg-checks install --no-recommends {pkgs} && zypper clean --all"
     if pm == "pacman":
         return f"pacman -Sy --noconfirm {pkgs} && pacman -Scc --noconfirm"
+    if pm == "xbps":
+        return f"xbps-install -Suy {pkgs} && xbps-remove -O"
+    if pm in ("portage", "nix"):
+        return "true"
     return "true"
 
 
@@ -289,6 +308,14 @@ dnf -y --releasever="{cfg['version_id']}" --forcearch=aarch64 \\
     --installroot="$WORK/root" --setopt=install_weak_deps=False \\
     install {pkgs_sp}
 dnf -y --installroot="$WORK/root" clean all"""
+    elif method == "zypper-root":
+        bootstrap_block = f"""command -v zypper >/dev/null 2>&1 || {{ echo "zypper not installed" >&2; exit 1; }}
+zypper --root "$WORK/root" --non-interactive ar -f "{mirror}" oss
+zypper --root "$WORK/root" --non-interactive --gpg-auto-import-keys install --no-recommends {pkgs_sp}
+zypper --root "$WORK/root" clean --all"""
+    elif method == "xbps-install":
+        bootstrap_block = f"""command -v xbps-install >/dev/null 2>&1 || {{ echo "xbps-install not installed" >&2; exit 1; }}
+XBPS_ARCH=aarch64 xbps-install -S -y -R "{mirror}" -r "$WORK/root" base-minimal {pkgs_sp}"""
     else:
         bootstrap_block = f"""TARBALL="${{SPIRAL_ROOTFS_TARBALL:-}}"
 if [ -n "$TARBALL" ]; then

@@ -41,26 +41,45 @@ emit_metrics() {
   echo "# TYPE spiral_disk_overlay_active gauge"
   printf 'spiral_disk_overlay_active %s\n' "$overlay_ok"
 
-  # Battery & charger telemetry (vendor-agnostic power_supply scan)
+  # Battery, wall-power charger, and estimated battery power telemetry (vendor-agnostic power_supply scan)
   bat_cap=""
   bat_uv=""
   bat_ua=""
   bat_temp=""
   bat_charging=0
+  wall_online=0
+  wall_icl_ua=""
   for d in /sys/class/power_supply/*; do
     [ -r "$d/type" ] || continue
     read -r ptype < "$d/type" 2>/dev/null || continue
-    [ "$ptype" = "Battery" ] || continue
-    [ -r "$d/capacity" ] && read -r bat_cap < "$d/capacity" 2>/dev/null || :
-    [ -r "$d/voltage_now" ] && read -r bat_uv < "$d/voltage_now" 2>/dev/null || :
-    [ -r "$d/current_now" ] && read -r bat_ua < "$d/current_now" 2>/dev/null || :
-    [ -r "$d/temp" ] && read -r bat_temp < "$d/temp" 2>/dev/null || :
-    if [ -r "$d/status" ]; then
-      read -r bst < "$d/status" 2>/dev/null || bst=""
-      [ "$bst" = "Charging" ] && bat_charging=1
+    if [ "$ptype" = "Battery" ] && [ -z "$bat_cap" ]; then
+      [ -r "$d/capacity" ] && read -r bat_cap < "$d/capacity" 2>/dev/null || :
+      [ -r "$d/voltage_now" ] && read -r bat_uv < "$d/voltage_now" 2>/dev/null || :
+      [ -r "$d/current_now" ] && read -r bat_ua < "$d/current_now" 2>/dev/null || :
+      [ -r "$d/temp" ] && read -r bat_temp < "$d/temp" 2>/dev/null || :
+      if [ -r "$d/status" ]; then
+        read -r bst < "$d/status" 2>/dev/null || bst=""
+        [ "$bst" = "Charging" ] && bat_charging=1
+      fi
+    elif [ "$ptype" = "USB" ] || [ "$ptype" = "Mains" ]; then
+      if [ -r "$d/online" ]; then
+        read -r onv < "$d/online" 2>/dev/null || onv=0
+        [ "$onv" = "1" ] && wall_online=1
+      fi
+      if [ -z "$wall_icl_ua" ] && [ -r "$d/input_current_limit" ]; then
+        read -r wall_icl_ua < "$d/input_current_limit" 2>/dev/null || :
+      fi
     fi
-    break
   done
+
+  echo "# HELP spiral_wall_power_online 1 when external USB/Mains wall power is online, 0 on battery."
+  echo "# TYPE spiral_wall_power_online gauge"
+  printf 'spiral_wall_power_online %s\n' "$wall_online"
+  if [ -n "$wall_icl_ua" ]; then
+    echo "# HELP spiral_wall_input_current_limit_amps Configured USB/wall input current limit in amps."
+    echo "# TYPE spiral_wall_input_current_limit_amps gauge"
+    awk -v v="$wall_icl_ua" 'BEGIN { printf "spiral_wall_input_current_limit_amps %.4f\n", v / 1000000.0 }'
+  fi
 
   if [ -n "$bat_cap" ]; then
     echo "# HELP spiral_battery_capacity_percent Battery state of charge (0-100)."
@@ -79,6 +98,11 @@ emit_metrics() {
     echo "# HELP spiral_battery_current_amps Battery current in amps (0 when charge-paused)."
     echo "# TYPE spiral_battery_current_amps gauge"
     awk -v v="$bat_ua" 'BEGIN { printf "spiral_battery_current_amps %.4f\n", v / 1000000.0 }'
+  fi
+  if [ -n "$bat_uv" ] && [ -n "$bat_ua" ]; then
+    echo "# HELP spiral_battery_power_watts Instantaneous battery pack power in watts (V * I)."
+    echo "# TYPE spiral_battery_power_watts gauge"
+    awk -v v="$bat_uv" -v i="$bat_ua" 'BEGIN { printf "spiral_battery_power_watts %.4f\n", (v / 1000000.0) * (i / 1000000.0) }'
   fi
   if [ -n "$bat_temp" ]; then
     echo "# HELP spiral_battery_temperature_celsius Battery pack temperature in Celsius."
@@ -177,7 +201,16 @@ emit_metrics() {
   echo "# TYPE spiral_podman_containers_running gauge"
   printf 'spiral_podman_containers_running %s\n' "${pod_running:-0}"
 
-  # WireGuard wg0 status
+  # Wi-Fi carrier & WireGuard wg0 status
+  wifi_up=0
+  if [ -r /sys/class/net/wlan0/carrier ]; then
+    read -r wc < /sys/class/net/wlan0/carrier 2>/dev/null || wc=0
+    [ "$wc" = "1" ] && wifi_up=1
+  fi
+  echo "# HELP spiral_wifi_carrier 1 when wlan0 carrier is active."
+  echo "# TYPE spiral_wifi_carrier gauge"
+  printf 'spiral_wifi_carrier %s\n' "$wifi_up"
+
   wg_up=0
   if [ -d /sys/class/net/wg0 ]; then
     wg_up=1

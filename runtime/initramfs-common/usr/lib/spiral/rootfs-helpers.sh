@@ -53,12 +53,18 @@ spiral_detect_pkg_mgr() {
     printf 'apt'
   elif [ -x "$root/sbin/apk" ] || [ -x "$root/usr/sbin/apk" ]; then
     printf 'apk'
+  elif [ -x "$root/usr/bin/zypper" ]; then
+    printf 'zypper'
   elif [ -x "$root/usr/bin/rpm" ]; then
     printf 'dnf'
   elif [ -x "$root/usr/bin/pacman" ]; then
     printf 'pacman'
   elif [ -x "$root/usr/bin/xbps-query" ]; then
     printf 'xbps'
+  elif [ -d "$root/var/db/pkg" ] || [ -x "$root/usr/bin/emerge" ]; then
+    printf 'portage'
+  elif [ -d "$root/nix/store" ]; then
+    printf 'nix'
   else
     printf 'custom'
   fi
@@ -153,10 +159,10 @@ spiral_check_pkg_db() {
       _spiral_cmd chroot "$root" "$apk_bin" info >/dev/null || return 82
       printf 'APK_OK'
       ;;
-    dnf)
+    dnf|zypper)
       _spiral_cmd chroot "$root" /usr/bin/rpm --version >/dev/null || return 81
       _spiral_cmd chroot "$root" /usr/bin/rpm -qa >/dev/null || return 82
-      printf 'RPM_OK'
+      if [ "$pm" = "zypper" ]; then printf 'ZYPPER_RPM_OK'; else printf 'RPM_OK'; fi
       ;;
     pacman)
       _spiral_cmd chroot "$root" /usr/bin/pacman --version >/dev/null || return 81
@@ -166,6 +172,16 @@ spiral_check_pkg_db() {
     xbps)
       _spiral_cmd chroot "$root" /usr/bin/xbps-query -l >/dev/null || return 82
       printf 'XBPS_OK'
+      ;;
+    portage)
+      [ -d "$root/var/db/pkg" ] || return 82
+      _spiral_cmd chroot "$root" /bin/sh -c 'exit 0' || return 82
+      printf 'PORTAGE_OK'
+      ;;
+    nix)
+      [ -d "$root/nix/store" ] || return 82
+      _spiral_cmd chroot "$root" /bin/sh -c 'exit 0' || return 82
+      printf 'NIX_STORE_OK'
       ;;
     *)
       [ -x "$root/bin/sh" ] || return 81

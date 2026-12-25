@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "rocky-9",
+  "name": "Rocky Linux 9 Enterprise ARM64",
+  "distro_id": "rocky",
+  "version_id": "9",
+  "codename": "9",
+  "arch": "aarch64",
+  "libc": "glibc",
+  "package_manager": "dnf",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/library/rockylinux:9-minimal",
+    "native_method": "dnf-installroot",
+    "mirror": "https://dl.rockylinux.org/pub/rocky/9/BaseOS/aarch64/os/",
+    "packages": ["ca-certificates", "curl-minimal", "e2fsprogs", "iproute", "nftables", "openssh-server", "procps-ng"]
+  }
+}

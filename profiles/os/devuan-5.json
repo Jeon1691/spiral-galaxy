@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "devuan-5",
+  "name": "Devuan 5 (daedalus, systemd-free) ARM64",
+  "distro_id": "devuan",
+  "version_id": "5",
+  "codename": "daedalus",
+  "arch": "arm64",
+  "libc": "glibc-multiarch",
+  "package_manager": "apt",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/dyne/devuan:daedalus",
+    "native_method": "debootstrap",
+    "mirror": "http://deb.devuan.org/merged",
+    "packages": ["apt", "ca-certificates", "curl", "e2fsprogs", "iproute2", "nftables", "openssh-server", "procps", "wireguard-tools"]
+  }
+}

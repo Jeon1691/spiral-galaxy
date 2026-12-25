@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "ubuntu-24.10",
+  "name": "Ubuntu 24.10 (oracular) ARM64",
+  "distro_id": "ubuntu",
+  "version_id": "24.10",
+  "codename": "oracular",
+  "arch": "arm64",
+  "libc": "glibc-multiarch",
+  "package_manager": "apt",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/library/ubuntu:24.10",
+    "native_method": "debootstrap",
+    "mirror": "http://ports.ubuntu.com/ubuntu-ports",
+    "packages": ["apt", "ca-certificates", "curl", "e2fsprogs", "iproute2", "nftables", "openssh-server", "procps", "wireguard-tools"]
+  }
+}

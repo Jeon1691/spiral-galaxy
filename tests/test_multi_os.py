@@ -22,9 +22,31 @@ class MultiOsRootfsTests(unittest.TestCase):
         profiles = list_builtin_profiles()
         ids = {p["id"] for p in profiles}
         self.assertTrue(
-            {"debian-12", "debian-13", "ubuntu-24.04", "alpine-3.21", "fedora-41", "arch-arm64"}.issubset(ids),
+            {
+                "debian-12",
+                "debian-13",
+                "debian-sid",
+                "devuan-5",
+                "ubuntu-22.04",
+                "ubuntu-24.04",
+                "ubuntu-24.10",
+                "alpine-3.20",
+                "alpine-3.21",
+                "alpine-edge",
+                "fedora-41",
+                "rocky-9",
+                "alma-9",
+                "opensuse-tumbleweed",
+                "opensuse-leap-15.6",
+                "arch-arm64",
+                "void-arm64",
+                "void-arm64-musl",
+                "gentoo-arm64",
+                "nixos-arm64",
+            }.issubset(ids),
             f"Missing expected OS profiles; got {sorted(ids)}",
         )
+        self.assertGreaterEqual(len(profiles), 20)
 
         with tempfile.TemporaryDirectory() as td:
             for prof in profiles:
@@ -99,7 +121,11 @@ class MultiOsRootfsTests(unittest.TestCase):
             ("ubuntu", "24.04", "usr/bin/dpkg", "apt", "UBUNTU 24.04 ARM64", "spiral-rootfs-v2"),
             ("alpine", "3.21", "sbin/apk", "apk", "ALPINE 3.21 ARM64", "spiral-rootfs-v2"),
             ("fedora", "41", "usr/bin/rpm", "dnf", "FEDORA 41 ARM64", "spiral-rootfs-v2"),
+            ("rocky", "9", "usr/bin/rpm", "dnf", "ROCKY 9 ARM64", "spiral-rootfs-v2"),
+            ("opensuse-tumbleweed", "rolling", "usr/bin/zypper", "zypper", "OPENSUSE-TUMBLEWEED ARM64", "spiral-rootfs-v2"),
             ("arch", "rolling", "usr/bin/pacman", "pacman", "ARCH ARM64", "spiral-linux-storage-v2"),
+            ("void", "rolling", "usr/bin/xbps-query", "xbps", "VOID ARM64", "spiral-rootfs-v2"),
+            ("gentoo", "rolling", "usr/bin/emerge", "portage", "GENTOO ARM64", "spiral-rootfs-v2"),
         ]
         with tempfile.TemporaryDirectory() as td:
             for distro_id, ver_id, pm_rel, expected_pm, expected_label, marker in cases:
