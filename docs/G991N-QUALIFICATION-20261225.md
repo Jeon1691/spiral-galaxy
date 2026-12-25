@@ -2,7 +2,7 @@
 
 - **Date**: 2026-12-25
 - **Target Port**: `samsung/KR/SM-G991N` (`o1s` / `o1sksx`, `SKC`, Exynos 2100, 8 GiB LPDDR5, 256 GB UFS 3.1)
-- **Kernel**: Mainline Linux `7.3.0-rc5-spiral-g991n-r1` (Gates 0–3, B0–B3 & cluster) → `7.3.0-rc5-spiral-g991n-r2` (`+` live ACPM `S2MPS23 LDO27` / `S2MPS24 LDO21` `S6SY792` touchscreen)
+- **Kernel**: Mainline Linux `7.3.0-rc5-spiral-g991n-r1` (Gates 0–3, B0–B3 & cluster) → `7.3.0-rc5-spiral-g991n-r2` (`+` live ACPM `S2MPS23 LDO27` / `S2MPS24 LDO21` `S6SY792` touchscreen) → `7.3.0-rc5-spiral-g991n-r3` (`+` native kernel SCTP/GTP-U & live 12-container Open5GS 2.7.2 5G SA Core)
 - **Userland**: Sealed Debian 12 (`bookworm`) ARM64 (`SPGROOT1` 768 MiB Ed25519 + streaming SHA-256) + `8 GiB` bounded ext4 overlay + `1 GiB` Slot B A/B OTA bay
 - **Cluster Peer**: Physical Samsung Galaxy S8+ (`samsung/KR/SM-G955N`, Exynos 8895, `6.18.0-spiral-g955n-r31`, Slot B `CONFIRMED`, `wg0 10.77.0.1/24`)
 - **Result**: **`PASS` — Promoted to `hardware-verified` + Live Physical 2-Phone Cluster Verified Across HA Failover & B1–B3 Cold-Boot Auto-Heal**
@@ -31,6 +31,7 @@ Physical bring-up of the Korean Samsung Galaxy S21 5G (`SM-G991N`) succeeded on 
 | Initial `state.ext4` (`256 MiB` → auto-expanded `8192 MiB`) | `268,435,456 B` | `8201a80b60c5e193fd3edf8ce7b5be3dee75afa7d09d2c86811018fdca02d63d` | `STATE_UUID=9910e210-5a21-4f88-9b34-01552100a001`, `FIXTURE_SHA256=cdbcb0f05ca166f911c5b538477235cb9285b98d26106b40c44b99ba1b9142cf` |
 | `boot-g991n-r1.img` (`7.3.0-rc5-spiral-g991n-r1`) | `67,108,864 B` | `fd4d74653e5faa6e47ffa54f84c4398d89625192fda2559e106dbe36fbf52404` | Gate 1–3, B0–B3 & cluster baseline |
 | `boot-g991n-r2.img` (`7.3.0-rc5-spiral-g991n-r2`) | `67,108,864 B` | `39dd84e579fff455932f2eddc9a009712db875fa06cd09bdce73dcb2301ca4de` | Adds real ACPM `S2MPS23 LDO27` + `S2MPS24 LDO21` touch rails & `-EPROBE_DEFER` fix |
+| `boot-g991n-r3.img` (`7.3.0-rc5-spiral-g991n-r3`) | `67,108,864 B` | `5e1b60de660c26dc89befe3628277024db69fe43e40505a785284fbff63824a0` | Adds native kernel `CONFIG_IP_SCTP=y`, `CONFIG_INET_SCTP_DIAG=y`, `CONFIG_NF_CT_PROTO_SCTP=y`, `CONFIG_GTP=y` while preserving `r2` ACPM touch |
 
 ---
 
@@ -100,3 +101,13 @@ Both phones run 24/7 native Debian 12 ARM64 simultaneously and form a symmetric,
 - **Live High-Availability Failover & Zero-Touch Auto-Heal**:
   - While S21 rebooted during B1, S8+ Caddy automatically detected `10.77.0.2:8090` unhealthy and served `100%` of requests from local `SM-G955N` with zero dropped responses.
   - Across **B1, B2, battery-only B3, and `r2`**, within seconds of S21 booting back onto Wi-Fi, `60-wireguard.sh` re-established the encrypted `wg0` tunnel and both gateways automatically resumed `SM-G991N ↔ SM-G955N` round-robin load balancing with zero manual intervention.
+
+---
+
+## 7. Live 5G SA Core (`Open5GS 2.7.2`) & Native SCTP/GTP-U Verification (`r3`)
+
+Flashing `boot-g991n-r3.img` (`BOOT` only, zero `USERDATA` wipe) added built-in Linux kernel **SCTP (`IPPROTO_SCTP=132`)** and **GTP-U (`CONFIG_GTP=y`)** while keeping `r2` ACPM `S6SY792` touch and the `SM-G955N ↔ SM-G991N` WireGuard mesh intact:
+
+- **Kernel & Data Plane**: `checksctp` → `SCTP supported`, `/proc/net/sctp` active, `gtp: GTP module loaded`, `ogstun` (`10.45.0.1/16`) configured with `nftables` `spiral_5gc_nat` `masquerade` out `wlan0`.
+- **12/12 Live ARM64 OCI Containers (`Podman`)**: `spiral-5gc-mongo` (`mongo:7` on `127.0.0.1:27017`) plus all 11 `gradiant/open5gs:2.7.2` 5G SA NFs (`nrfd`, `scpd`, `ausfd`, `udmd`, `udrd`, `pcfd`, `nssfd`, `bsfd`, `amfd`, `smfd`, `upfd`) running simultaneously using only **`453–496 MiB` / `5,725 MiB`** total system RAM.
+- **Verified Signaling & Subscriber Readiness**: All SBI NFs registered in NRF (`Heartbeat:10s`), `smfd ↔ upfd` `PFCP associated` (`127.0.0.4:8805 ↔ 127.0.0.7:8805`), test USIM subscriber `001010000000001` (`PLMN 001-01`) provisioned (`MONGO_SUBSCRIBERS=1`), `open5gs-upfd` bound to `udp 10.77.0.2:2152`, and `open5gs-amfd` bound to `sctp 10.77.0.2:38412` (verified via live `IPPROTO_SCTP` 4-way handshake `INIT`/`INIT_ACK`/`COOKIE_ECHO`/`COOKIE_ACK` captured in `tshark` and accepted in `amf.log` as `gNB-N2 accepted[10.77.0.2]`, `Number of gNBs is now 1`). See [`docs/OPEN5GS-SDR-BASEBAND-LAB.md`](OPEN5GS-SDR-BASEBAND-LAB.md) for the full SDR gNB & phone baseband lab workflow.

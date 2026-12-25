@@ -35,11 +35,17 @@ class Ran5gLabTests(unittest.TestCase):
 
             self.assertIn("port: 38412", amf)
             self.assertIn("mcc: 001", amf)
+            self.assertIn("t3512:", amf)
             self.assertIn("dev: ogstun", upf)
             self.assertIn("device_driver: uhd", gnb_sdr)
             self.assertIn("ngap_enable: true", gnb_sdr)
             self.assertIn("device_driver: zmq", gnb_zmq)
             self.assertIn("imsi = 001010000000001", ue_zmq)
+            run_sh = (out / "containers/run-open5gs-podman.sh").read_text(encoding="utf-8")
+            prov_sh = (out / "open5gs/provision-test-ue.sh").read_text(encoding="utf-8")
+            self.assertIn("DB_URI=mongodb://127.0.0.1/open5gs", run_sh)
+            self.assertIn("--ulimit nofile=65536:65536", run_sh)
+            self.assertIn("mongosh", prov_sh)
 
             for sh_rel in (
                 "open5gs/ogstun-setup.sh",

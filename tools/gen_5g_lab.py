@@ -228,6 +228,9 @@ amf:
     full: SpiralGalaxy-5G-Lab
     short: Spiral5G
   amf_name: spiral-amf0
+  time:
+    t3512:
+      value: 540
 """
 
 
@@ -239,6 +242,10 @@ logger:
   file:
     path: /var/log/open5gs/smf.log
   level: info
+
+global:
+  max:
+    ue: 64
 
 smf:
   sbi:
@@ -267,6 +274,8 @@ smf:
   dns:
     - {c['ue_dns_ip']}
   mtu: 1400
+  ctf:
+    enabled: no
 """
 
 
@@ -278,6 +287,10 @@ logger:
   file:
     path: /var/log/open5gs/upf.log
   level: info
+
+global:
+  max:
+    ue: 64
 
 upf:
   pfcp:
@@ -295,25 +308,64 @@ upf:
 """
 
 
-def _render_open5gs_simple_nf(nf: str, port: int, sbi_ip: str, *, with_db: bool = False) -> str:
+def _render_open5gs_simple_nf(
+    nf: str,
+    port: int,
+    cfg: dict[str, Any],
+    *,
+    with_db: bool = False,
+) -> str:
+    sbi_ip = cfg["core"]["sbi_bind_ip"]
+    p = cfg["plmn"]
     db_line = "db_uri: mongodb://127.0.0.1/open5gs\n" if with_db else ""
-    client_block = (
-        f"    client:\n      nrf:\n        - uri: http://{sbi_ip}:7771\n"
-        if nf == "scp"
-        else (
-            ""
-            if nf == "nrf"
-            else f"    client:\n      scp:\n        - uri: http://{sbi_ip}:7770\n"
+    extra_block = ""
+    if nf == "nrf":
+        extra_block = (
+            "  serving:\n"
+            "    - plmn_id:\n"
+            f"        mcc: {p['mcc']}\n"
+            f"        mnc: {p['mnc']}\n"
         )
-    )
+    elif nf == "udm":
+        extra_block = (
+            "  hnet:\n"
+            "    - id: 1\n"
+            "      scheme: 1\n"
+            "      key: /opt/open5gs/etc/open5gs/hnet/curve25519-1.key\n"
+            "    - id: 2\n"
+            "      scheme: 2\n"
+            "      key: /opt/open5gs/etc/open5gs/hnet/secp256r1-2.key\n"
+        )
+
+    if nf == "scp":
+        client_block = f"    client:\n      nrf:\n        - uri: http://{sbi_ip}:7771\n"
+    elif nf == "nrf":
+        client_block = ""
+    elif nf == "nssf":
+        client_block = (
+            "    client:\n"
+            "      scp:\n"
+            f"        - uri: http://{sbi_ip}:7770\n"
+            "      nsi:\n"
+            f"        - uri: http://{sbi_ip}:7771\n"
+            "          s_nssai:\n"
+            f"            sst: {p['sst']}\n"
+        )
+    else:
+        client_block = f"    client:\n      scp:\n        - uri: http://{sbi_ip}:7770\n"
+
     return f"""# Open5GS {nf.upper()} configuration for SpiralGalaxy 5G SA Lab
 logger:
   file:
     path: /var/log/open5gs/{nf}.log
   level: info
 
+global:
+  max:
+    ue: 64
+
 {db_line}{nf}:
-  sbi:
+{extra_block}  sbi:
     server:
       - address: {sbi_ip}
         port: {port}
@@ -452,27 +504,63 @@ fi
 
 
 def _render_provision_script(cfg: dict[str, Any]) -> str:
+    sst = cfg["plmn"]["sst"]
+    dnn = cfg["plmn"]["dnn"]
+    mcc = cfg["plmn"]["mcc"]
+    mnc = cfg["plmn"]["mnc"]
     lines = [
         "#!/bin/sh",
         "# SPDX-License-Identifier: GPL-2.0-only",
         "# Provision test USIM subscribers into Open5GS MongoDB and display pySim programming commands.",
+        "# Supports open5gs-dbctl, host mongosh, or Podman docker.io/library/mongo:7 mongosh automatically.",
         "set -eu",
         "",
+        "DB_URI=\"${OPEN5GS_DB_URI:-mongodb://127.0.0.1:27017/open5gs}\"",
         "DBCTL=\"${OPEN5GS_DBCTL:-open5gs-dbctl}\"",
-        "if ! command -v \"$DBCTL\" >/dev/null 2>&1; then",
-        "    echo \"open5gs-dbctl not found in PATH; install Open5GS or run inside the open5gs container.\" >&2",
-        "    exit 1",
-        "fi",
+        "MONGO_IMG=\"${OPEN5GS_MONGO_IMAGE:-docker.io/library/mongo:7}\"",
+        "",
+        "run_mongosh() {",
+        "    if command -v mongosh >/dev/null 2>&1; then",
+        "        mongosh \"$DB_URI\" --quiet --eval \"$1\"",
+        "    elif command -v podman >/dev/null 2>&1; then",
+        "        podman run --rm --network host \"$MONGO_IMG\" mongosh \"$DB_URI\" --quiet --eval \"$1\"",
+        "    else",
+        "        echo \"Neither open5gs-dbctl, mongosh, nor podman is available.\" >&2",
+        "        exit 1",
+        "    fi",
+        "}",
         "",
     ]
     for sub in cfg["subscribers"]:
+        doc_js = (
+            f"db.subscribers.deleteMany({{imsi:\"{sub['imsi']}\"}});"
+            "db.subscribers.insertOne({"
+            "schema_version:NumberInt(1),"
+            f"imsi:\"{sub['imsi']}\","
+            "msisdn:[],imeisv:[],mme_host:[],mm_realm:[],purge_flag:[],"
+            f"slice:[{{sst:NumberInt({sst}),default_indicator:true,"
+            f"session:[{{name:\"{dnn}\",type:NumberInt(3),"
+            "qos:{index:NumberInt(9),arp:{priority_level:NumberInt(8),pre_emption_capability:NumberInt(1),pre_emption_vulnerability:NumberInt(2)}},"
+            "ambr:{downlink:{value:NumberInt(1000000000),unit:NumberInt(0)},uplink:{value:NumberInt(1000000000),unit:NumberInt(0)}},"
+            "pcc_rule:[]}]}],"
+            f"security:{{k:\"{sub['k']}\",op:null,opc:\"{sub['opc']}\",amf:\"{sub['amf']}\"}},"
+            "ambr:{downlink:{value:NumberInt(1000000000),unit:NumberInt(0)},uplink:{value:NumberInt(1000000000),unit:NumberInt(0)}},"
+            "access_restriction_data:32,network_access_mode:0,subscriber_status:0,"
+            "operator_determined_barring:0,subscribed_rau_tau_timer:12,__v:0"
+            "});"
+            f"print(\"SUBSCRIBER_READY imsi={sub['imsi']} count=\" + db.subscribers.countDocuments({{imsi:\"{sub['imsi']}\"}}));"
+        )
         lines.extend(
             [
                 f"echo \"Provisioning {sub['name']} (IMSI={sub['imsi']}) ...\"",
-                f"\"$DBCTL\" remove \"{sub['imsi']}\" >/dev/null 2>&1 || true",
-                f"\"$DBCTL\" add \"{sub['imsi']}\" \"{sub['k']}\" \"{sub['opc']}\"",
-                f"echo \"pySim-prog reference (sysmoISIM-SJA2/SJA5):\"",
-                f"echo \"  pySim-prog.py -p 0 -t sysmoISIM-SJA2 -x {cfg['plmn']['mcc']} -y {cfg['plmn']['mnc']} -i {sub['imsi']} -k {sub['k']} -o {sub['opc']} -a <ADM1_PIN>\"",
+                "if command -v \"$DBCTL\" >/dev/null 2>&1; then",
+                f"    \"$DBCTL\" --db_uri=\"$DB_URI\" remove \"{sub['imsi']}\" >/dev/null 2>&1 || true",
+                f"    \"$DBCTL\" --db_uri=\"$DB_URI\" add \"{sub['imsi']}\" \"{sub['k']}\" \"{sub['opc']}\"",
+                "else",
+                f"    run_mongosh '{doc_js}'",
+                "fi",
+                "echo \"pySim-prog reference (sysmoISIM-SJA2/SJA5):\"",
+                f"echo \"  pySim-prog.py -p 0 -t sysmoISIM-SJA2 -x {mcc} -y {mnc} -i {sub['imsi']} -k {sub['k']} -o {sub['opc']} -a <ADM1_PIN>\"",
                 "",
             ]
         )
@@ -564,17 +652,37 @@ echo "BASEBAND_CAPTURE_DONE out=$OUT_DIR"
 def _render_podman_open5gs_script(cfg: dict[str, Any]) -> str:
     return f"""#!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Launch Open5GS 5G SA Core functions on a SpiralGalaxy ARM64 phone using Podman OCI.
-# Prerequisites: kernel CONFIG_IP_SCTP=y, /dev/net/tun, MongoDB reachable on 127.0.0.1:27017,
-# and prebuilt image `localhost/spiral-open5gs:arm64` from profiles/ran-5g/Dockerfile.open5gs-arm64.
+# Launch Open5GS 5G SA Core functions (+ MongoDB 7) on a SpiralGalaxy ARM64 phone via Podman OCI.
+# Prerequisites: kernel CONFIG_IP_SCTP=y, /dev/net/tun, and ARM64 container images
+# (defaults to multi-arch `docker.io/gradiant/open5gs:2.7.2` + `docker.io/library/mongo:7`,
+# or override OPEN5GS_IMAGE with locally built `localhost/spiral-open5gs:arm64`).
 set -eu
 
 CONF_DIR="${{1:-/etc/spiral/ran-5g/open5gs}}"
-IMG="${{OPEN5GS_IMAGE:-localhost/spiral-open5gs:arm64}}"
+IMG="${{OPEN5GS_IMAGE:-docker.io/gradiant/open5gs:2.7.2}}"
+MONGO_IMG="${{OPEN5GS_MONGO_IMAGE:-docker.io/library/mongo:7}}"
+MONGO_DATA="${{OPEN5GS_MONGO_DATA:-/var/lib/spiral-open5gs-mongo}}"
 LOG_DIR="${{OPEN5GS_LOG_DIR:-/var/log/open5gs}}"
 
-mkdir -p "$LOG_DIR"
+mkdir -p "$LOG_DIR" "$MONGO_DATA"
+chown 999:999 "$LOG_DIR" 2>/dev/null || true
+chmod 0750 "$LOG_DIR"
 sh "$CONF_DIR/ogstun-setup.sh"
+
+# Start MongoDB 7 on 127.0.0.1:27017 for UDR/PCF subscriber store
+podman rm -f spiral-5gc-mongo >/dev/null 2>&1 || true
+podman run -d --name spiral-5gc-mongo --network host \
+    -v "$MONGO_DATA:/data/db:rw" \
+    "$MONGO_IMG" mongod --bind_ip 127.0.0.1 --port 27017 --quiet >/dev/null
+echo "STARTED spiral-5gc-mongo (127.0.0.1:27017)"
+i=0
+while [ "$i" -lt 15 ]; do
+    if ss -tln 2>/dev/null | grep -qF '127.0.0.1:27017'; then
+        break
+    fi
+    sleep 1
+    i=$((i + 1))
+done
 
 for nf in nrfd scpd ausfd udmd udrd pcfd nssfd bsfd amfd smfd upfd; do
     cname="spiral-5gc-$nf"
@@ -582,14 +690,19 @@ for nf in nrfd scpd ausfd udmd udrd pcfd nssfd bsfd amfd smfd upfd; do
     podman rm -f "$cname" >/dev/null 2>&1 || true
     EXTRA=""
     if [ "$nf" = "upfd" ]; then
-        EXTRA="--device /dev/net/tun --cap-add NET_ADMIN"
+        EXTRA="--user 0 --device /dev/net/tun --cap-add NET_ADMIN"
     fi
     # shellcheck disable=SC2086
-    podman run -d --name "$cname" --network host $EXTRA \
+    podman run -d --name "$cname" --network host --ulimit nofile=65536:65536 \
+        -e "DB_URI=mongodb://127.0.0.1/open5gs" $EXTRA \
+        --entrypoint "/opt/open5gs/bin/open5gs-$nf" \
         -v "$CONF_DIR:/etc/open5gs:ro" \
         -v "$LOG_DIR:/var/log/open5gs:rw" \
-        "$IMG" "open5gs-$nf" -c "/etc/open5gs/$cfg_name" >/dev/null
+        "$IMG" -c "/etc/open5gs/$cfg_name" >/dev/null
     echo "STARTED $cname ($cfg_name)"
+    if [ "$nf" = "nrfd" ] || [ "$nf" = "scpd" ]; then
+        sleep 1
+    fi
 done
 echo "OPEN5GS_5GC_STACK_UP lab={cfg['lab_name']}"
 """
@@ -623,7 +736,6 @@ def generate_5g_lab_bundle(
             p.chmod(0o755)
         written.append(str(p))
 
-    sbi_ip = cfg["core"]["sbi_bind_ip"]
     write_file(open5gs_dir, "amf.yaml", _render_open5gs_amf(cfg))
     write_file(open5gs_dir, "smf.yaml", _render_open5gs_smf(cfg))
     write_file(open5gs_dir, "upf.yaml", _render_open5gs_upf(cfg))
@@ -637,7 +749,7 @@ def generate_5g_lab_bundle(
         ("nssf", 7778, False),
         ("bsf", 7779, False),
     ):
-        write_file(open5gs_dir, f"{nf}.yaml", _render_open5gs_simple_nf(nf, port, sbi_ip, with_db=with_db))
+        write_file(open5gs_dir, f"{nf}.yaml", _render_open5gs_simple_nf(nf, port, cfg, with_db=with_db))
 
     write_file(open5gs_dir, "ogstun-setup.sh", _render_ogstun_script(cfg), executable=True)
     write_file(open5gs_dir, "provision-test-ue.sh", _render_provision_script(cfg), executable=True)

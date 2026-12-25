@@ -85,3 +85,19 @@ Run `baseband/capture-baseband-test.sh` during attach/paging/handover/PDU-sessio
    - **Samsung Exynos (Shannon baseband)**: `/dev/umts_dm0` (DM/SCAT protocol on rooted lab DUTs via open-source `scat -t sec`)
    - **Qualcomm Snapdragon basebands**: `/dev/diag` (QCDM via open-source `scat -t qc`)
    - Compare simultaneous modem-side OTA RRC/NAS logs against `gnb_mac.pcap` and `5g-core-ngap-gtpu.pcap` for exact end-to-end baseband state-machine correlation.
+
+---
+
+## 5. Live Hardware Verification on Physical Galaxy S21 (`SM-G991N` `r3`)
+
+Verified live on physical Korean **Samsung Galaxy S21 5G (`SM-G991N`)** running mainline **`7.3.0-rc5-spiral-g991n-r3`** alongside the active `SM-G955N ↔ SM-G991N` WireGuard cluster (`wg0 10.77.0.2/24`, `r2` ACPM `S6SY792` touch intact):
+
+| Verification Gate | Live Measurement on Physical `SM-G991N` (`r3`) |
+|---|---|
+| **Kernel SCTP & GTP-U** | `dmesg`: `sctp: Hash tables configured (bind 256/256)`, `gtp: GTP module loaded (pdp ctx size 128 bytes)`; `checksctp` → `SCTP supported`; `verify-sctp-kernel.sh` → `SPIRAL_5G_KERNEL_READY_OK` |
+| **UPF TUN & `nftables` NAT** | `ogstun` `UP` (`10.45.0.1/16`), `table ip spiral_5gc_nat` `postrouting` `masquerade` for `10.45.0.0/16` → `wlan0` |
+| **Full 5G SA Core Stack (12/12 OCI Containers `Up`)** | Podman ARM64 `docker.io/library/mongo:7` (`127.0.0.1:27017`) + all 11 `docker.io/gradiant/open5gs:2.7.2` NFs (`nrfd`, `scpd`, `ausfd`, `udmd`, `udrd`, `pcfd`, `nssfd`, `bsfd`, `amfd`, `smfd`, `upfd`) running simultaneously |
+| **SBI Mesh, MongoDB & PFCP** | All SBI NFs registered in NRF (`Heartbeat:10s`), `udrd` + `pcfd` connected to `mongodb://127.0.0.1/open5gs`, `smfd` (`127.0.0.4:8805`) ↔ `upfd` (`127.0.0.7:8805`) `PFCP associated` |
+| **Test USIM Provisioning** | `provision-test-ue.sh` inserted `IMSI 001010000000001` (`PLMN 001-01`, `SST 1`, `DNN internet`) into `open5gs.subscribers` (`MONGO_SUBSCRIBERS=1`) |
+| **Live NGAP SCTP (`:38412`) & GTP-U (`:2152`)** | `open5gs-amfd` listening on `sctp 10.77.0.2:38412` + Prometheus `127.0.0.1:9090/metrics`; `open5gs-upfd` on `udp 10.77.0.2:2152`. Active `IPPROTO_SCTP` probe captured complete `INIT → INIT_ACK → COOKIE_ECHO → COOKIE_ACK → SHUTDOWN → SHUTDOWN_ACK → SHUTDOWN_COMPLETE` sequence via `tshark`, logged by AMF as `gNB-N2 accepted[10.77.0.2]` (`[Added] Number of gNBs is now 1`, `max_num_of_ostreams : 30`) |
+| **Total Live Footprint** | `453–496 MiB` RAM used out of `5,725 MiB` total (`5,229 MiB` available) for the full 12-container 5G SA Core + Debian server + DRM UI (`amfd` RSS `26.3 MiB`) |
