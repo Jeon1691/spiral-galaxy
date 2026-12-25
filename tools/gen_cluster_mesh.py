@@ -19,6 +19,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+try:
+    from tools._path_guard import ensure_child_path, sanitize_cli_path
+except ImportError:
+    from _path_guard import ensure_child_path, sanitize_cli_path
+
 
 def validate_cluster(spec: dict[str, Any], repo_root: Path | None = None) -> list[dict[str, Any]]:
     if spec.get("schema") != 1:
@@ -142,24 +147,27 @@ def render_prometheus_yml(cluster_name: str, nodes: list[dict[str, Any]]) -> str
 
 
 def generate_cluster_bundle(spec_path: Path, out_dir: Path, repo_root: Path | None = None) -> dict[str, Any]:
-    spec = json.loads(spec_path.read_text(encoding="utf-8"))
-    nodes = validate_cluster(spec, repo_root=repo_root)
+    safe_spec = sanitize_cli_path(spec_path, must_exist=True)
+    safe_out = sanitize_cli_path(out_dir)
+    safe_repo = sanitize_cli_path(repo_root, must_exist=True) if repo_root is not None else None
+    spec = json.loads(safe_spec.read_text(encoding="utf-8"))
+    nodes = validate_cluster(spec, repo_root=safe_repo)
     cluster_name = spec["cluster_name"]
-    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_out.mkdir(parents=True, exist_ok=True)
 
     written: list[str] = []
     for n in nodes:
-        ndir = out_dir / n["name"]
+        ndir = ensure_child_path(safe_out, n["name"])
         ndir.mkdir(parents=True, exist_ok=True)
-        wg_path = ndir / "wg0.conf"
+        wg_path = ensure_child_path(ndir, "wg0.conf")
         wg_path.write_text(render_wg_conf(n, nodes), encoding="utf-8")
         written.append(str(wg_path))
 
-    hosts_path = out_dir / "hosts.cluster"
+    hosts_path = ensure_child_path(safe_out, "hosts.cluster")
     hosts_path.write_text(render_hosts(cluster_name, nodes), encoding="utf-8")
     written.append(str(hosts_path))
 
-    prom_path = out_dir / "prometheus.yml"
+    prom_path = ensure_child_path(safe_out, "prometheus.yml")
     prom_path.write_text(render_prometheus_yml(cluster_name, nodes), encoding="utf-8")
     written.append(str(prom_path))
 

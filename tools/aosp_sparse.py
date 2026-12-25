@@ -24,6 +24,11 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+try:
+    from tools._path_guard import sanitize_cli_path
+except ImportError:
+    from _path_guard import sanitize_cli_path
+
 SPARSE_MAGIC = 0xED26FF3A
 CHUNK_RAW = 0xCAC1
 CHUNK_FILL = 0xCAC2
@@ -48,7 +53,9 @@ def encode_aosp_sparse(
 
     Returns (chunk_count, output_bytes).
     """
-    raw_size = raw_path.stat().st_size
+    safe_raw = sanitize_cli_path(raw_path, must_exist=True)
+    safe_out = sanitize_cli_path(out_path)
+    raw_size = safe_raw.stat().st_size
     if raw_size == 0 or raw_size % blk_sz != 0:
         raise ValueError(f"Input size {raw_size} must be a non-zero multiple of {blk_sz}")
     if raw_prefix_bytes < 0 or raw_prefix_bytes > raw_size or raw_prefix_bytes % blk_sz != 0:
@@ -80,7 +87,7 @@ def encode_aosp_sparse(
 
     # 2. Remainder: RAW for non-zero, FILL=0 inside zero_fill_range, DONT_CARE elsewhere
     zero_blk = bytes(blk_sz)
-    with raw_path.open("rb") as src:
+    with safe_raw.open("rb") as src:
         src.seek(raw_prefix_bytes)
         run_type: Optional[int] = None
         run_start = prefix_blks
@@ -110,7 +117,7 @@ def encode_aosp_sparse(
 
     assert sum(c[2] for c in chunks) == total_blks
 
-    with raw_path.open("rb") as src, out_path.open("wb") as dst:
+    with safe_raw.open("rb") as src, safe_out.open("wb") as dst:
         hdr = struct.pack(
             "<IHHHHIIII",
             SPARSE_MAGIC,
@@ -148,7 +155,7 @@ def encode_aosp_sparse(
         dst.flush()
         os.fsync(dst.fileno())
 
-    return len(chunks), out_path.stat().st_size
+    return len(chunks), safe_out.stat().st_size
 
 
 def verify_aosp_sparse(
@@ -159,7 +166,8 @@ def verify_aosp_sparse(
     max_partition_512b_sectors: int = 0,
 ) -> Tuple[int, str]:
     """Validate AOSP 28x12 sparse structure and compute expanded SHA-256."""
-    with simg_path.open("rb") as f:
+    safe_simg = sanitize_cli_path(simg_path, must_exist=True)
+    with safe_simg.open("rb") as f:
         hdr = f.read(AOSP_FILE_HDR_SZ)
         if len(hdr) != AOSP_FILE_HDR_SZ:
             raise ValueError("Truncated sparse file header")
@@ -255,7 +263,8 @@ def verify_aosp_sparse(
 
 def storage_from_port_profile(profile_path: Path) -> Tuple[int, int, Tuple[int, int], int]:
     """Return (logical_block_size, raw_prefix_bytes, (writable_off, writable_len), size_512b)."""
-    data = json.loads(profile_path.read_text(encoding="utf-8"))
+    safe_profile = sanitize_cli_path(profile_path, must_exist=True)
+    data = json.loads(safe_profile.read_text(encoding="utf-8"))
     storage = data["storage"]
     if storage.get("sparse_format") != "aosp-28x12":
         raise ValueError(

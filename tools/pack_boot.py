@@ -8,6 +8,11 @@ import struct
 import sys
 from pathlib import Path
 
+try:
+    from tools._path_guard import sanitize_cli_path
+except ImportError:
+    from _path_guard import sanitize_cli_path
+
 
 def padded(data: bytes, page: int) -> bytes:
     return data + bytes(-len(data) % page)
@@ -28,7 +33,8 @@ def repack_boot_v0_dtbh(stock: bytes, loader: bytes) -> bytes:
         raise ValueError("Stock reference boot.img does not end with SEANDROIDENFORCE")
 
     struct.pack_into("<I", head, 8, len(loader))
-    checksum = hashlib.sha1()
+    # Android boot_img_hdr v0 id field format mandates SHA-1 (non-security header digest)
+    checksum = hashlib.sha1(usedforsecurity=False)
     for part in parts:
         checksum.update(part)
         checksum.update(struct.pack("<I", len(part)))
@@ -73,7 +79,8 @@ def repack_boot_v2(stock: bytes, loader: bytes) -> bytes:
         new_rd_off = page + align(len(loader)) + align(len(ramdisk)) + align(len(second))
         struct.pack_into("<Q", head, 1636, new_rd_off)
 
-    checksum = hashlib.sha1()
+    # Android boot_img_hdr v2 id field format mandates SHA-1 (non-security header digest)
+    checksum = hashlib.sha1(usedforsecurity=False)
     for part in (loader, ramdisk, second, rdtbo, dtb):
         checksum.update(part)
         checksum.update(struct.pack("<I", len(part)))
@@ -116,18 +123,23 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    stock = args.stock.read_bytes()
+    stock_path = sanitize_cli_path(args.stock, must_exist=True)
+    loader_path = sanitize_cli_path(args.loader, must_exist=True)
+    output_path = sanitize_cli_path(args.output)
+
+    stock = stock_path.read_bytes()
     if args.stock_sha256 and hashlib.sha256(stock).hexdigest() != args.stock_sha256:
         raise SystemExit("Stock boot.img SHA-256 mismatch")
 
-    loader = args.loader.read_bytes()
+    loader = loader_path.read_bytes()
     for f in args.verify_embedded:
-        count = loader.count(f.read_bytes())
+        emb_path = sanitize_cli_path(f, must_exist=True)
+        count = loader.count(emb_path.read_bytes())
         if count != 1:
-            raise SystemExit(f"Expected {f} to be embedded exactly once in loader, found {count}")
+            raise SystemExit(f"Expected {emb_path} to be embedded exactly once in loader, found {count}")
 
     out = repack_boot(stock, loader)
-    args.output.write_bytes(out)
+    output_path.write_bytes(out)
     sha = hashlib.sha256(out).hexdigest()
     headroom = len(stock) - len(out)
     print(f"BOOT_PACK_OK bytes={len(out)} headroom={headroom} sha256={sha}")

@@ -166,7 +166,7 @@ impl Catalog {
             return Err(invalid_root("manufacturer"));
         }
         if let Some(path) = path {
-            if path.file_stem().and_then(|name| name.to_str())
+            if path.file_stem().and_then(std::ffi::OsStr::to_str)
                 != Some(manifest.manufacturer.as_str())
             {
                 return Err(invalid_root("manufacturer (must match the file name)"));

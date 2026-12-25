@@ -7,15 +7,19 @@
  * `spiral-poweroff` / `poweroff` / `halt` (or with `-p` / `--poweroff`)
  * for RB_POWER_OFF. Always flushes filesystems before issuing reboot(2).
  */
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
 #include <stdio.h>
 #include <string.h>
 #include <sys/reboot.h>
+#include <time.h>
 #include <unistd.h>
 
 int main(int argc, char **argv)
 {
 	int cmd = RB_AUTOBOOT;
 	const char *prog = (argc > 0 && argv[0]) ? strrchr(argv[0], '/') : NULL;
+	struct timespec flush_delay = { 0, 200000000L };
 
 	prog = prog ? prog + 1 : ((argc > 0 && argv[0]) ? argv[0] : "spiral-reboot");
 	if (strstr(prog, "poweroff") || strstr(prog, "halt") ||
@@ -24,7 +28,7 @@ int main(int argc, char **argv)
 	}
 
 	sync();
-	usleep(200000);
+	nanosleep(&flush_delay, NULL);
 	sync();
 
 	if (reboot(cmd) != 0) {

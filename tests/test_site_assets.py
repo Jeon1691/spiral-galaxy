@@ -42,7 +42,7 @@ class SiteAndReleaseInfraTests(unittest.TestCase):
         ghcr_yml = (ROOT / ".github/workflows/ghcr-builder.yml").read_text(encoding="utf-8")
 
         self.assertIn("spiral-galaxy.develicit.dev", pages_yml)
-        self.assertIn("actions/deploy-pages@v4", pages_yml)
+        self.assertIn("actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e", pages_yml)
         self.assertIn("ghcr.io/jeon1691/spiral-galaxy-builder", ghcr_yml)
         self.assertIn("linux/amd64", ghcr_yml)
         self.assertIn("linux/arm64", ghcr_yml)

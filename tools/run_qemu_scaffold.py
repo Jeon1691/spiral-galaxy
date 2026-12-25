@@ -34,7 +34,6 @@ import io
 import json
 import os
 import platform
-import re
 import shutil
 import stat
 import struct
@@ -51,6 +50,10 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import build_release  # noqa: E402
+try:
+    from tools._path_guard import sanitize_cli_path  # noqa: E402
+except ImportError:
+    from _path_guard import sanitize_cli_path  # noqa: E402
 
 SECTOR_512 = 512
 SENTINEL_BYTES = b"SPIRAL_POST_WINDOW_SENTINEL_OK!!" * 128  # 4096 bytes
@@ -58,10 +61,13 @@ SENTINEL_BYTES = b"SPIRAL_POST_WINDOW_SENTINEL_OK!!" * 128  # 4096 bytes
 
 def parse_partition_index(device_node: str) -> int:
     """Derive 1-based GPT partition number from a Linux device node (e.g. /dev/vda1 -> 1)."""
-    m = re.search(r"(\d+)$", device_node)
-    if not m:
+    end = len(device_node)
+    start = end
+    while start > 0 and device_node[start - 1].isdigit():
+        start -= 1
+    if start == end:
         raise ValueError(f"Cannot infer partition index from device_node={device_node!r}")
-    idx = int(m.group(1))
+    idx = int(device_node[start:end])
     if not (1 <= idx <= 128):
         raise ValueError(f"GPT partition index out of range [1..128]: {idx}")
     return idx
@@ -185,7 +191,8 @@ def write_gpt_disk(disk_path: Path, geom: dict[str, Any]) -> None:
         crc = zlib.crc32(raw) & 0xFFFFFFFF
         return (raw[:16] + struct.pack("<I", crc) + raw[20:]).ljust(lbs, b"\x00")
 
-    with disk_path.open("w+b") as f:
+    safe_disk = sanitize_cli_path(disk_path)
+    with safe_disk.open("w+b") as f:
         f.truncate(total_bytes)
         f.seek(0)
         f.write(mbr)
@@ -206,14 +213,15 @@ def verify_gpt_disk(disk_path: Path, geom: dict[str, Any]) -> dict[str, Any]:
     entry_sectors = (128 * 128 + lbs - 1) // lbs
     backup_entries_lba = total_lba - 1 - entry_sectors
 
-    with disk_path.open("rb") as f:
+    safe_disk = sanitize_cli_path(disk_path, must_exist=True)
+    with safe_disk.open("rb") as f:
         mbr = f.read(512)
         assert mbr[510:512] == b"\x55\xAA" and mbr[450] == 0xEE, "Invalid Protective MBR"
 
         for label, lba in (("primary", 1), ("backup", total_lba - 1)):
             f.seek(lba * lbs)
             hdr = f.read(92)
-            sig, rev, hdr_sz, hdr_crc, _rsv, cur, bak, first_u, last_u, _guid, ent_lba, num_e, ent_sz, ent_crc = (
+            sig, rev, hdr_sz, hdr_crc, _rsv, cur, _bak, _first_u, _last_u, _guid, ent_lba, num_e, ent_sz, ent_crc = (
                 struct.unpack("<8sIIIIQQQQ16sQIII", hdr)
             )
             assert sig == b"EFI PART", f"{label} GPT signature mismatch"
@@ -267,7 +275,8 @@ def compute_outside_hashes(disk_path: Path, geom: dict[str, Any], sentinel_len: 
             rem -= len(buf)
         return h.hexdigest()
 
-    with disk_path.open("rb") as f:
+    safe_disk = sanitize_cli_path(disk_path, must_exist=True)
+    with safe_disk.open("rb") as f:
         gpt_head = hash_range(f, 0, (2 + entry_sectors) * lbs)
         # Hash the full [0, writable_offset_bytes) prefix (or capped chunks)
         pre_window = hash_range(f, part_off, w_off)
@@ -314,11 +323,10 @@ def pack_cpio_gz(stage_dir: Path, out_cpio_gz: Path) -> None:
         for name in files:
             all_paths.append(rp / name)
         # Include symlinked directories if any
-        for d in list(dirs):
-            dp = rp / d
-            if dp.is_symlink():
-                all_paths.append(dp)
-                dirs.remove(d)
+        symlink_dirs = [d for d in dirs if (rp / d).is_symlink()]
+        for d in symlink_dirs:
+            all_paths.append(rp / d)
+            dirs.remove(d)
 
     for p in all_paths:
         rel = p.relative_to(stage_dir).as_posix()
@@ -348,11 +356,13 @@ def detect_qemu_accel() -> list[str]:
 
 
 def run_dry_run(port_path: Path, out_dir: Path | None = None) -> dict[str, Any]:
-    profile = json.loads(port_path.read_text(encoding="utf-8"))
+    safe_port = sanitize_cli_path(port_path, must_exist=True)
+    safe_out = sanitize_cli_path(out_dir) if out_dir is not None else None
+    profile = json.loads(safe_port.read_text(encoding="utf-8"))
     geom = validate_port_geometry(profile)
 
-    tmp_ctx = tempfile.TemporaryDirectory(prefix="spiral-qemu-dry-") if out_dir is None else None
-    work = Path(tmp_ctx.name) if tmp_ctx else out_dir
+    tmp_ctx = tempfile.TemporaryDirectory(prefix="spiral-qemu-dry-") if safe_out is None else None
+    work = Path(tmp_ctx.name) if tmp_ctx else safe_out
     assert work is not None
     work.mkdir(parents=True, exist_ok=True)
 
@@ -431,20 +441,29 @@ def run_live_qemu(
     timeout_sec: int = 90,
 ) -> dict[str, Any]:
     """Run live `qemu-system-aarch64` qualification against `port_path`."""
+    safe_port = sanitize_cli_path(port_path, must_exist=True)
+    safe_kernel = sanitize_cli_path(kernel_path, must_exist=True)
+    safe_stage = sanitize_cli_path(stage_dir, must_exist=True)
+    safe_ota = sanitize_cli_path(ota_slot_bin, must_exist=True) if ota_slot_bin else None
+    safe_verify = sanitize_cli_path(verify_root_bin, must_exist=True) if verify_root_bin else None
+    safe_key = sanitize_cli_path(release_key_pem, must_exist=True) if release_key_pem else None
+    safe_rootfs = sanitize_cli_path(rootfs_ext4, must_exist=True) if rootfs_ext4 else None
+    safe_ev = sanitize_cli_path(evidence_dir) if evidence_dir is not None else None
+
     qemu = shutil.which("qemu-system-aarch64")
     if not qemu:
         raise RuntimeError("qemu-system-aarch64 not found in PATH")
-    if not kernel_path.is_file():
-        raise FileNotFoundError(f"ARM64 kernel Image not found: {kernel_path}")
-    if not stage_dir.is_dir():
-        raise FileNotFoundError(f"Initramfs stage directory not found: {stage_dir}")
+    if not safe_kernel.is_file():
+        raise FileNotFoundError(f"ARM64 kernel Image not found: {safe_kernel}")
+    if not safe_stage.is_dir():
+        raise FileNotFoundError(f"Initramfs stage directory not found: {safe_stage}")
 
-    profile = json.loads(port_path.read_text(encoding="utf-8"))
+    profile = json.loads(safe_port.read_text(encoding="utf-8"))
     geom = validate_port_geometry(profile)
     accel_args = detect_qemu_accel()
 
     work = Path(tempfile.mkdtemp(prefix="spiral-qemu-live-"))
-    ev_dir = evidence_dir or (work / "evidence")
+    ev_dir = safe_ev or (work / "evidence")
     ev_dir.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -462,11 +481,11 @@ def run_live_qemu(
         tampered_file = work / "tampered-root.img"
         use_crypto_verify = False
 
-        if verify_root_bin and release_key_pem:
+        if safe_verify and safe_key:
             use_crypto_verify = True
             raw_root = work / "raw-root.img"
-            if rootfs_ext4 and rootfs_ext4.is_file():
-                shutil.copyfile(rootfs_ext4, raw_root)
+            if safe_rootfs and safe_rootfs.is_file():
+                shutil.copyfile(safe_rootfs, raw_root)
                 with raw_root.open("r+b") as f:
                     f.truncate(sealed_bytes)
             else:
@@ -474,7 +493,7 @@ def run_live_qemu(
                     f.truncate(sealed_bytes)
                     f.seek(0)
                     f.write(b"SPIRAL_QEMU_SEALED_BASELINE_V1\n" * 128)
-            build_release.seal_rootfs(raw_root, release_key_pem, sealed_file)
+            build_release.seal_rootfs(raw_root, safe_key, sealed_file)
             # Copy sealed root into exact partition offset on GPT disk
             with sealed_file.open("rb") as src, disk.open("r+b") as dst:
                 dst.seek(geom["part_offset_bytes"])
@@ -506,14 +525,14 @@ def run_live_qemu(
 
         # 4. Prepare initramfs staging workspace
         stage = work / "stage"
-        shutil.copytree(stage_dir, stage, symlinks=True)
-        if verify_root_bin:
+        shutil.copytree(safe_stage, stage, symlinks=True)
+        if safe_verify:
             dst_v = stage / "usr/bin/spiral-verify-scaffold-root"
-            shutil.copy2(verify_root_bin, dst_v)
+            shutil.copy2(safe_verify, dst_v)
             dst_v.chmod(0o755)
-        if ota_slot_bin:
+        if safe_ota:
             dst_ota = stage / "usr/bin/spiral-ota-slot"
-            shutil.copy2(ota_slot_bin, dst_ota)
+            shutil.copy2(safe_ota, dst_ota)
             dst_ota.chmod(0o755)
 
         def run_boot(init_script: str, drive_args: list[str], log_name: str) -> str:
@@ -532,7 +551,7 @@ def run_live_qemu(
                 "-serial",
                 "stdio",
                 "-kernel",
-                str(kernel_path),
+                str(safe_kernel),
                 "-initrd",
                 str(initrd),
                 *drive_args,

@@ -17,6 +17,11 @@ import sys
 from pathlib import Path
 from typing import Dict
 
+try:
+    from tools._path_guard import sanitize_cli_path
+except ImportError:
+    from _path_guard import sanitize_cli_path
+
 BOOT_V4_PAGE = 4096
 BOOT_V4_SIG_SIZE_OFFSET = 1580
 VNDRBOOT_V4_HDR_SIZE_OFFSET = 2092
@@ -214,23 +219,29 @@ def main() -> int:
 
     args = ap.parse_args()
     if args.cmd == "inspect":
-        info = inspect_gki_v4(args.image.read_bytes())
+        img_path = sanitize_cli_path(args.image, must_exist=True)
+        info = inspect_gki_v4(img_path.read_bytes())
         for k, v in info.items():
             print(f"{k}={v}")
         return 0
 
-    stock = args.stock.read_bytes()
+    stock_path = sanitize_cli_path(args.stock, must_exist=True)
+    output_path = sanitize_cli_path(args.output)
+    stock = stock_path.read_bytes()
     if args.stock_sha256 and hashlib.sha256(stock).hexdigest() != args.stock_sha256:
         raise SystemExit("Stock GKI v4 reference image SHA-256 mismatch")
 
     if args.cmd == "repack-boot":
-        out = repack_boot_v4(stock, args.kernel.read_bytes())
+        payload_path = sanitize_cli_path(args.kernel, must_exist=True)
+        out = repack_boot_v4(stock, payload_path.read_bytes())
     elif args.cmd == "repack-init-boot":
-        out = repack_init_boot_v4(stock, args.ramdisk.read_bytes())
+        payload_path = sanitize_cli_path(args.ramdisk, must_exist=True)
+        out = repack_init_boot_v4(stock, payload_path.read_bytes())
     else:
-        out = repack_vendor_kernel_boot_v4(stock, args.ramdisk.read_bytes())
+        payload_path = sanitize_cli_path(args.ramdisk, must_exist=True)
+        out = repack_vendor_kernel_boot_v4(stock, payload_path.read_bytes())
 
-    args.output.write_bytes(out)
+    output_path.write_bytes(out)
     sha = hashlib.sha256(out).hexdigest()
     headroom = len(stock) - len(out)
     print(f"GKI_V4_PACK_OK kind={args.cmd} bytes={len(out)} headroom={headroom} sha256={sha}")

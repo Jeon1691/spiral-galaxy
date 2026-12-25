@@ -138,8 +138,8 @@ fn valid_vid_pid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 9
         && bytes[4] == b':'
-        && bytes[..4].iter().all(|b| b.is_ascii_hexdigit())
-        && bytes[5..].iter().all(|b| b.is_ascii_hexdigit())
+        && bytes[..4].iter().all(u8::is_ascii_hexdigit)
+        && bytes[5..].iter().all(u8::is_ascii_hexdigit)
 }
 
 impl PortProfile {

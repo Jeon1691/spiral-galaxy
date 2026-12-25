@@ -784,7 +784,6 @@ static bool create_dumb_fb(struct spiral_drm *ctx, struct dumb_fb *fb) {
             fb->fb_id = legacy.fb_id;
             ctx->format = DRM_FORMAT_XRGB8888;
             ctx->bgr_order = false;
-            ok = true;
         } else {
             log_msg("ADDFB2/ADDFB failed: %s", strerror(errno));
             return false;
@@ -830,6 +829,10 @@ static bool alloc_shadow_buffers(struct spiral_drm *ctx, uint32_t pitch_bytes) {
     ctx->prev_frame = (uint32_t *)calloc(1, ctx->frame_bytes);
     if (!ctx->shadow || !ctx->prev_frame) {
         log_msg("OOM allocating shadow buffers (%zu bytes)", ctx->frame_bytes);
+        free(ctx->shadow);
+        free(ctx->prev_frame);
+        ctx->shadow = NULL;
+        ctx->prev_frame = NULL;
         return false;
     }
     return true;
@@ -954,7 +957,11 @@ static bool try_drm_init(struct spiral_drm *ctx) {
         ctx->fd = -1;
         return false;
     }
-    if (!alloc_shadow_buffers(ctx, ctx->fbs[0].pitch)) return false;
+    if (!alloc_shadow_buffers(ctx, ctx->fbs[0].pitch)) {
+        close(ctx->fd);
+        ctx->fd = -1;
+        return false;
+    }
 
     ctx->backend = BACKEND_DRM;
     ctx->initialized = true;
@@ -1012,10 +1019,11 @@ static bool try_fbdev_init(struct spiral_drm *ctx) {
 
 static bool display_init(struct spiral_drm *ctx) {
     ctx->fd = -1;
+    struct timespec retry_delay = { 0, 500000000L };
     for (int i = 0; i < 40 && !g_stop; i++) {
         if (try_drm_init(ctx)) return true;
         if (i >= 4 && try_fbdev_init(ctx)) return true;
-        usleep(500000);
+        nanosleep(&retry_delay, NULL);
     }
     if (try_fbdev_init(ctx)) return true;
     log_msg("OPEN /dev/dri/card0 and /dev/fb0 failed");
@@ -1693,7 +1701,6 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
             }
         } else {
             draw_text(ctx, buf, pitch_px, margin + pad_x, y, log_scale, log_cols, "PODMAN  : ready (no active containers)", c_muted);
-            y += log_lh;
         }
         vy += svcs_h + gap;
 
@@ -2038,7 +2045,9 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
 }
 
 static int run_self_test(void) {
+    int rc = 1;
     struct spiral_drm ctx;
+    struct sys_telemetry *telem = NULL;
     memset(&ctx, 0, sizeof(ctx));
     ctx.backend = BACKEND_HEADLESS;
     ctx.fd = -1;
@@ -2048,10 +2057,10 @@ static int run_self_test(void) {
     ctx.has_touch = true;
     snprintf(ctx.touch_name, sizeof(ctx.touch_name), "virtual_ts");
     ctx.idle_sleep_ms = 60000;
-    if (!alloc_shadow_buffers(&ctx, ctx.width * 4u)) return 1;
+    if (!alloc_shadow_buffers(&ctx, ctx.width * 4u)) goto out;
 
-    struct sys_telemetry *telem = (struct sys_telemetry *)calloc(1, sizeof(*telem));
-    if (!telem) return 1;
+    telem = (struct sys_telemetry *)calloc(1, sizeof(*telem));
+    if (!telem) goto out;
     snprintf(telem->model, sizeof(telem->model), "PIXEL-10");
     snprintf(telem->dt_model, sizeof(telem->dt_model), "HEADLESS SELF-TEST");
     snprintf(telem->uts.release, sizeof(telem->uts.release), "6.12.81-spiral-test");
@@ -2078,34 +2087,34 @@ static int run_self_test(void) {
     render_frame(&ctx, telem);
     if (ctx.max_scroll_y <= 0) {
         fprintf(stderr, "SELF_TEST_FAIL: expected scrollable STATUS content\n");
-        return 1;
+        goto out;
     }
     ctx.scroll_y = 300;
     render_frame(&ctx, telem);
     if (!ctx.sticky_visible) {
         fprintf(stderr, "SELF_TEST_FAIL: expected sticky header visible at scroll_y=300\n");
-        return 1;
+        goto out;
     }
     if (!handle_tap(&ctx, ctx.sticky_rect.x + 20, ctx.sticky_rect.y + 20) || ctx.scroll_y != 0) {
         fprintf(stderr, "SELF_TEST_FAIL: sticky header tap did not jump to top\n");
-        return 1;
+        goto out;
     }
 
     /* 2. Tap LOGS tab and toggle error-only filter */
     if (!handle_tap(&ctx, ctx.tab_rects[TAB_LOGS].x + 20, ctx.tab_rects[TAB_LOGS].y + 20) ||
         ctx.active_tab != TAB_LOGS) {
         fprintf(stderr, "SELF_TEST_FAIL: LOGS tab tap failed\n");
-        return 1;
+        goto out;
     }
     render_frame(&ctx, telem);
     if (!ctx.log_filter_visible) {
         fprintf(stderr, "SELF_TEST_FAIL: log filter button not visible on LOGS tab\n");
-        return 1;
+        goto out;
     }
     if (!handle_tap(&ctx, ctx.log_filter_rect.x + 10, ctx.log_filter_rect.y + 10) ||
         !ctx.log_errors_only) {
         fprintf(stderr, "SELF_TEST_FAIL: log filter toggle failed\n");
-        return 1;
+        goto out;
     }
     render_frame(&ctx, telem);
 
@@ -2131,7 +2140,7 @@ static int run_self_test(void) {
     if (!handle_tap(&ctx, ctx.tab_rects[TAB_SVCS].x + 20, ctx.tab_rects[TAB_SVCS].y + 20) ||
         ctx.active_tab != TAB_SVCS) {
         fprintf(stderr, "SELF_TEST_FAIL: SVCS tab tap failed\n");
-        return 1;
+        goto out;
     }
     render_frame(&ctx, telem);
 
@@ -2143,19 +2152,19 @@ static int run_self_test(void) {
     render_frame(&ctx, telem);
     if (!ctx.dim_btn_visible) {
         fprintf(stderr, "SELF_TEST_FAIL: AMOLED dimmer pill not visible on POWER tab\n");
-        return 1;
+        goto out;
     }
     if (!handle_tap(&ctx, ctx.dim_btn_rect.x + 10, ctx.dim_btn_rect.y + 10) || ctx.dim_pct != 60) {
         fprintf(stderr, "SELF_TEST_FAIL: AMOLED dimmer 100->60 failed\n");
-        return 1;
+        goto out;
     }
     if (!handle_tap(&ctx, ctx.dim_btn_rect.x + 10, ctx.dim_btn_rect.y + 10) || ctx.dim_pct != 30) {
         fprintf(stderr, "SELF_TEST_FAIL: AMOLED dimmer 60->30 failed\n");
-        return 1;
+        goto out;
     }
     if (!handle_tap(&ctx, ctx.dim_btn_rect.x + 10, ctx.dim_btn_rect.y + 10) || ctx.dim_pct != 100) {
         fprintf(stderr, "SELF_TEST_FAIL: AMOLED dimmer 30->100 failed\n");
-        return 1;
+        goto out;
     }
     render_frame(&ctx, telem);
 
@@ -2166,15 +2175,17 @@ static int run_self_test(void) {
     for (size_t i = 0; i < (size_t)ctx.width * (size_t)ctx.height; i += 97) {
         if (ctx.shadow[i] != black) {
             fprintf(stderr, "SELF_TEST_FAIL: non-black pixel during OLED sleep\n");
-            return 1;
+            goto out;
         }
     }
 
+    printf("SPIRAL_DRM_UI_SELF_TEST_OK 1080x2424 tabs=5 sticky=1 filter=1 dimmer=1 sparkline=1 oled_sleep=1\n");
+    rc = 0;
+out:
     free(telem);
     free(ctx.shadow);
     free(ctx.prev_frame);
-    printf("SPIRAL_DRM_UI_SELF_TEST_OK 1080x2424 tabs=5 sticky=1 filter=1 dimmer=1 sparkline=1 oled_sleep=1\n");
-    return 0;
+    return rc;
 }
 
 int main(int argc, char **argv) {
@@ -2197,7 +2208,7 @@ int main(int argc, char **argv) {
     signal(SIGINT, on_sig);
 
     g_log = fopen("/run/spiral-diag/drm-ui.log", "w");
-    if (g_log) chmod("/run/spiral-diag/drm-ui.log", 0644);
+    if (g_log) chmod("/run/spiral-diag/drm-ui.log", 0640);
     log_msg("SPIRAL_DRM_UI_START pid=%d idle_sleep_sec=%lu",
             (int)getpid(), (unsigned long)idle_sleep_sec);
 
@@ -2208,6 +2219,8 @@ int main(int argc, char **argv) {
 
     if (!display_init(&ctx)) {
         log_msg("SPIRAL_DRM_UI_EXIT_NO_DISPLAY");
+        free(ctx.shadow);
+        free(ctx.prev_frame);
         if (g_log) fclose(g_log);
         return 1;
     }

@@ -29,6 +29,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+try:
+    from tools._path_guard import ensure_child_path, sanitize_cli_path
+except ImportError:
+    from _path_guard import ensure_child_path, sanitize_cli_path
+
 MAGIC_SPGROOT1 = b"SPGROOT1"
 SEAL_AREA_BYTES = 4096
 
@@ -42,11 +47,12 @@ def find_openssl() -> str:
 
 
 def init_keys(out_dir: Path, force: bool = False) -> dict[str, str]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    priv = out_dir / "release_ed25519.pem"
-    pub_der = out_dir / "release_ed25519.der"
-    pub_hdr = out_dir / "release-pub.h"
-    uuid_file = out_dir / "state-uuid.txt"
+    safe_out = sanitize_cli_path(out_dir)
+    safe_out.mkdir(parents=True, exist_ok=True)
+    priv = ensure_child_path(safe_out, "release_ed25519.pem")
+    pub_der = ensure_child_path(safe_out, "release_ed25519.der")
+    pub_hdr = ensure_child_path(safe_out, "release-pub.h")
+    uuid_file = ensure_child_path(safe_out, "state-uuid.txt")
 
     if priv.exists() and not force:
         raise FileExistsError(f"Refusing to overwrite existing key {priv} (pass --force)")
@@ -145,21 +151,23 @@ def _render_device_conf(profile: dict[str, Any], state_uuid: str) -> str:
 
 
 def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, repo_root: Path | None = None) -> dict[str, Any]:
-    repo = repo_root or Path(__file__).resolve().parents[1]
-    profile = json.loads(port_path.read_text(encoding="utf-8"))
-    out_dir.mkdir(parents=True, exist_ok=True)
+    repo = sanitize_cli_path(repo_root, must_exist=True) if repo_root is not None else Path(__file__).resolve().parents[1]
+    safe_port = sanitize_cli_path(port_path, must_exist=True)
+    safe_out = sanitize_cli_path(out_dir)
+    profile = json.loads(safe_port.read_text(encoding="utf-8"))
+    safe_out.mkdir(parents=True, exist_ok=True)
     resolved_uuid = state_uuid or str(uuid.uuid4())
 
     first, limit, hdr = _render_write_window_header(profile)
     conf = _render_device_conf(profile, resolved_uuid)
 
-    hdr_path = out_dir / "spiral-write-window.h"
-    conf_path = out_dir / "spiral-device.conf"
+    hdr_path = ensure_child_path(safe_out, "spiral-write-window.h")
+    conf_path = ensure_child_path(safe_out, "spiral-device.conf")
     hdr_path.write_text(hdr, encoding="utf-8")
     conf_path.write_text(conf, encoding="utf-8")
 
     # Verify committed header parity if present in the device directory
-    committed_hdr = port_path.parent / "kernel/patches/spiral-write-window.h"
+    committed_hdr = safe_port.parent / "kernel/patches/spiral-write-window.h"
     header_matches_committed = committed_hdr.is_file() and committed_hdr.read_text(encoding="utf-8") == hdr
 
     # Select sparse & boot tools declaratively from port.json
@@ -179,9 +187,9 @@ def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, re
     else:
         boot_tool = "tools/pack_boot.py"
 
-    configs_dir = port_path.parent / "kernel/configs"
+    configs_dir = safe_port.parent / "kernel/configs"
     config_fragments = sorted(str(p.relative_to(repo)) for p in configs_dir.glob("*.fragment")) if configs_dir.is_dir() else []
-    upstream_manifest = port_path.parent / "kernel/UPSTREAM-PATCHES.json"
+    upstream_manifest = safe_port.parent / "kernel/UPSTREAM-PATCHES.json"
 
     plan = {
         "schema": 1,
@@ -198,7 +206,7 @@ def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, re
         "pipeline_steps": [
             {
                 "step": "validate_port",
-                "cmd": f"cargo run --locked -p spiral-cli -- port validate {port_path.relative_to(repo)}",
+                "cmd": f"cargo run --locked -p spiral-cli -- port validate {safe_port.relative_to(repo)}",
             },
             {
                 "step": "fetch_upstream_patches",
@@ -222,7 +230,7 @@ def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, re
             },
             {
                 "step": "seal_rootfs",
-                "cmd": f"python3 tools/build_release.py seal-rootfs --rootfs <rootfs.ext4> --key <release_ed25519.pem> --out {out_dir}/sealed-root.img",
+                "cmd": f"python3 tools/build_release.py seal-rootfs --rootfs <rootfs.ext4> --key <release_ed25519.pem> --out {safe_out}/sealed-root.img",
             },
             {
                 "step": "encode_sparse",
@@ -236,7 +244,7 @@ def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, re
             },
         ],
     }
-    plan_path = out_dir / "build-plan.json"
+    plan_path = ensure_child_path(safe_out, "build-plan.json")
     plan_path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
     return plan
 
@@ -252,11 +260,14 @@ def seal_rootfs(rootfs_path: Path, priv_key_path: Path, out_path: Path) -> dict[
       [48..112) raw 64-byte Ed25519 signature over bytes [0..48)
       [112..4096) zero padding
     """
+    safe_rootfs = sanitize_cli_path(rootfs_path, must_exist=True)
+    safe_priv_key = sanitize_cli_path(priv_key_path, must_exist=True)
+    safe_out = sanitize_cli_path(out_path)
     openssl = find_openssl()
     h = hashlib.sha256()
     size = 0
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with rootfs_path.open("rb") as src, out_path.open("wb") as dst:
+    safe_out.parent.mkdir(parents=True, exist_ok=True)
+    with safe_rootfs.open("rb") as src, safe_out.open("wb") as dst:
         while True:
             chunk = src.read(1024 * 1024)
             if not chunk:
@@ -273,9 +284,12 @@ def seal_rootfs(rootfs_path: Path, priv_key_path: Path, out_path: Path) -> dict[
         with tempfile.TemporaryDirectory() as td:
             msg_p = Path(td) / "hdr.bin"
             sig_p = Path(td) / "hdr.sig"
+            key_copy = Path(td) / "sign.pem"
             msg_p.write_bytes(signed_hdr)
+            key_copy.write_bytes(safe_priv_key.read_bytes())
+            os.chmod(key_copy, 0o600)
             subprocess.run(
-                [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(priv_key_path), "-in", str(msg_p), "-out", str(sig_p)],
+                [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key_copy), "-in", str(msg_p), "-out", str(sig_p)],
                 check=True,
             )
             sig = sig_p.read_bytes()
@@ -288,14 +302,16 @@ def seal_rootfs(rootfs_path: Path, priv_key_path: Path, out_path: Path) -> dict[
 
 
 def verify_seal(sealed_path: Path, pub_der_path: Path) -> dict[str, Any]:
+    safe_sealed = sanitize_cli_path(sealed_path, must_exist=True)
+    safe_pub_der = sanitize_cli_path(pub_der_path, must_exist=True)
     openssl = find_openssl()
-    total = sealed_path.stat().st_size
+    total = safe_sealed.stat().st_size
     if total <= SEAL_AREA_BYTES or (total - SEAL_AREA_BYTES) % 4096 != 0:
         raise ValueError(f"Invalid sealed image size: {total}")
     payload_len = total - SEAL_AREA_BYTES
 
     h = hashlib.sha256()
-    with sealed_path.open("rb") as f:
+    with safe_sealed.open("rb") as f:
         rem = payload_len
         while rem > 0:
             buf = f.read(min(1024 * 1024, rem))
@@ -321,8 +337,10 @@ def verify_seal(sealed_path: Path, pub_der_path: Path) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as td:
         msg_p = Path(td) / "hdr.bin"
         sig_p = Path(td) / "hdr.sig"
+        pub_copy = Path(td) / "pub.der"
         msg_p.write_bytes(trailer[:48])
         sig_p.write_bytes(sig)
+        pub_copy.write_bytes(safe_pub_der.read_bytes())
         r = subprocess.run(
             [
                 openssl,
@@ -331,7 +349,7 @@ def verify_seal(sealed_path: Path, pub_der_path: Path) -> dict[str, Any]:
                 "-rawin",
                 "-pubin",
                 "-inkey",
-                str(pub_der_path),
+                str(pub_copy),
                 "-keyform",
                 "DER",
                 "-in",
