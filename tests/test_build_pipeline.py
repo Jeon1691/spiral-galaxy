@@ -21,7 +21,7 @@ class BuildPipelineTests(unittest.TestCase):
             self.assertTrue(priv.is_file())
             self.assertEqual(stat.S_IMODE(priv.stat().st_mode), 0o600)
             self.assertEqual(pub.stat().st_size, 44)
-            self.assertIn("spiral_release_pub_der[44]", hdr.read_text(encoding="utf-8"))
+            self.assertIn("release_pub[32]", hdr.read_text(encoding="utf-8"))
 
             # Refuse accidental overwrite without --force
             with self.assertRaises(FileExistsError):
@@ -52,6 +52,7 @@ class BuildPipelineTests(unittest.TestCase):
             ("devices/samsung/sm-g955n/port.json", "tools/sboot_sparse.py", "tools/pack_boot.py"),
             ("devices/samsung/sm-g988n/port.json", "tools/aosp_sparse.py", "tools/pack_boot.py"),
             ("devices/google/pixel-10/port.json", "tools/aosp_sparse.py", "tools/pack_gki_v4.py"),
+            ("devices/qemu/arm64-virt/port.json", "tools/run_qemu_scaffold.py", "tools/run_qemu_scaffold.py"),
         ]
         with tempfile.TemporaryDirectory() as td:
             for rel, expected_sparse, expected_boot in ports:

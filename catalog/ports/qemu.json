@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "manufacturer": "qemu",
+  "devices": [
+    {
+      "id": {
+        "manufacturer": "qemu",
+        "model": "ARM64-VIRT",
+        "market": "GLOBAL"
+      },
+      "family": "virt",
+      "soc": "virt-arm64",
+      "arch": "aarch64",
+      "native_debian": {
+        "level": "catalog-only",
+        "sources": []
+      },
+      "identity_sources": [
+        "https://www.qemu.org/docs/master/system/arm/virt.html"
+      ]
+    }
+  ]
+}

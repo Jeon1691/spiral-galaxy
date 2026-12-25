@@ -30,7 +30,7 @@ jobs:
       - name: Validate all registered device port profiles with spiralctl
         run: |
           cargo run --locked -p spiral-cli -- catalog list
-          for port in devices/*/*/port.json; do
+          for port in devices/*/*/port.json devices/*/*/port.qemu-scaffold.json; do
             cargo run --locked -p spiral-cli -- port validate "$port"
           done
 
@@ -57,7 +57,7 @@ jobs:
           python3 -m py_compile \
             tools/fetch_upstream_patches.py tools/sboot_sparse.py tools/aosp_sparse.py \
             tools/pack_boot.py tools/pack_gki_v4.py tools/model_gate.py \
-            tools/gen_cluster_mesh.py tools/build_release.py \
+            tools/gen_cluster_mesh.py tools/build_release.py tools/run_qemu_scaffold.py \
             tools/g955n-install-observe.py runtime/initramfs-common/make-initramfs.py
 
       - name: Compile-check C verifiers against template public key

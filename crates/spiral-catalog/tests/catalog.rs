@@ -433,3 +433,54 @@ fn validates_template_port_profile_and_rejects_unsafe_port_mutations() {
     let fake_profile = PortProfile::parse(&fake_verified.to_string()).unwrap();
     assert!(fake_profile.validate_against_catalog(&catalog).is_err());
 }
+
+#[test]
+fn validates_qemu_arm64_virt_and_mediatek_qemu_scaffold_profiles() {
+    use spiral_catalog::{BootFormat, PortProfile, PortStatus, SparseFormat};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog = Catalog::from_directory(&root.join("catalog/ports")).unwrap();
+
+    // 1. QEMU ARM64 virt reference scaffold (vm-verified)
+    let qemu_cat = catalog.exact(&id("qemu", "ARM64-VIRT", "GLOBAL")).unwrap();
+    assert_eq!(qemu_cat.soc, "virt-arm64");
+    assert_eq!(qemu_cat.native_debian.level, EvidenceLevel::CatalogOnly);
+
+    let qemu_port =
+        PortProfile::from_file(&root.join("devices/qemu/arm64-virt/port.json")).unwrap();
+    assert_eq!(qemu_port.status, PortStatus::VmVerified);
+    assert_eq!(qemu_port.boot.format, BootFormat::Efi);
+    assert_eq!(qemu_port.storage.sparse_format, SparseFormat::Raw);
+    qemu_port.validate_against_catalog(&catalog).unwrap();
+    assert_eq!(qemu_port.write_window_sectors(), (2099200, 18876416));
+
+    let committed_header = std::fs::read_to_string(
+        root.join("devices/qemu/arm64-virt/kernel/patches/spiral-write-window.h"),
+    )
+    .unwrap();
+    assert_eq!(qemu_port.render_write_window_header(), committed_header);
+
+    let conf = qemu_port
+        .render_device_conf("00000000-0000-4000-8000-000000000002")
+        .unwrap();
+    assert!(conf.contains("SPIRAL_DEVICE_MODEL='ARM64-VIRT'"));
+    assert!(conf.contains("SPIRAL_PART_DEV='/dev/vda1'"));
+    assert!(conf.contains("SPIRAL_STORAGE_BUS='a003e00.virtio_mmio'"));
+
+    // 2. MediaTek Helio G99 (Lenovo TB350FU) draft QEMU scaffold
+    let mtk_cat = catalog.exact(&id("lenovo", "TB350FU", "GLOBAL")).unwrap();
+    assert_eq!(mtk_cat.soc, "mt6789");
+    assert_eq!(mtk_cat.native_debian.level, EvidenceLevel::CatalogOnly);
+
+    let mtk_port =
+        PortProfile::from_file(&root.join("devices/lenovo/tb350fu/port.qemu-scaffold.json"))
+            .unwrap();
+    assert_eq!(mtk_port.status, PortStatus::Draft);
+    mtk_port.validate_against_catalog(&catalog).unwrap();
+    assert_eq!(mtk_port.write_window_sectors(), (2099200, 18876416));
+
+    // Must fail closed if falsely promoted to hardware-verified
+    let mut bad_mtk = mtk_port;
+    bad_mtk.status = PortStatus::HardwareVerified;
+    assert!(bad_mtk.validate_against_catalog(&catalog).is_err());
+}

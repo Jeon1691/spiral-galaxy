@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "id": {
+    "manufacturer": "qemu",
+    "model": "ARM64-VIRT",
+    "market": "GLOBAL"
+  },
+  "status": "vm-verified",
+  "devicetree": {
+    "model": "linux,dummy-virt",
+    "compatible": [
+      "linux,dummy-virt"
+    ]
+  },
+  "boot": {
+    "format": "efi",
+    "kernel_base": "6.18",
+    "localversion_prefix": "-spiral-qemu-arm64",
+    "bootargs_extra": [
+      "console=ttyAMA0",
+      "loglevel=5"
+    ]
+  },
+  "storage": {
+    "partition_name": "USERDATA",
+    "device_node": "/dev/vda1",
+    "bus_device": "a003e00.virtio_mmio",
+    "start_512b": 2048,
+    "size_512b": 25161728,
+    "logical_block_size": 4096,
+    "sealed_root_bytes": 805306368,
+    "seal_area_bytes": 4096,
+    "writable_offset_bytes": 1073741824,
+    "writable_length_bytes": 8589934592,
+    "sparse_format": "raw"
+  },
+  "network": {
+    "ssh_port": 2222,
+    "host_alias": "spiral-qemu-arm64",
+    "wifi_link_local_ipv6": "fe80::53:47ff:fe95:5010",
+    "usb_link_local_ipv6": "fe80::53:47ff:fe95:5002",
+    "wlan_modules": []
+  },
+  "power": {
+    "min_preflight_capacity_pct": 50,
+    "charger_driver": "virt-none",
+    "wdt_keepalive": false
+  },
+  "recovery": {
+    "mode": "QEMU Raw Disk Snapshot Restore",
+    "usb_vid_pid": "0000:0000",
+    "stock_backup_required": true
+  },
+  "qualification_doc": "docs/QEMU-ARM64-SCAFFOLD-QUALIFICATION-20261225.md"
+}

@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "id": {
+    "manufacturer": "lenovo",
+    "model": "TB350FU",
+    "market": "GLOBAL"
+  },
+  "status": "draft",
+  "devicetree": {
+    "model": "Lenovo Tab P11 2nd Gen (TB350FU QEMU Preflight Scaffold)",
+    "compatible": [
+      "lenovo,tb350fu",
+      "mediatek,mt6789"
+    ]
+  },
+  "boot": {
+    "format": "android-boot",
+    "kernel_base": "6.12",
+    "localversion_prefix": "-spiral-tb350fu",
+    "bootargs_extra": [
+      "console=ttyAMA0",
+      "loglevel=5"
+    ]
+  },
+  "storage": {
+    "partition_name": "userdata",
+    "device_node": "/dev/vda1",
+    "bus_device": "a003e00.virtio_mmio",
+    "start_512b": 2048,
+    "size_512b": 25161728,
+    "logical_block_size": 4096,
+    "sealed_root_bytes": 805306368,
+    "seal_area_bytes": 4096,
+    "writable_offset_bytes": 1073741824,
+    "writable_length_bytes": 8589934592,
+    "sparse_format": "aosp-28x12"
+  },
+  "network": {
+    "ssh_port": 2222,
+    "host_alias": "spiral-tb350fu",
+    "wifi_link_local_ipv6": "fe80::53:47ff:fe95:5010",
+    "usb_link_local_ipv6": "fe80::53:47ff:fe95:5002",
+    "wlan_modules": []
+  },
+  "power": {
+    "min_preflight_capacity_pct": 50,
+    "charger_driver": "mt6360-charger",
+    "wdt_keepalive": true
+  },
+  "recovery": {
+    "mode": "MediaTek BROM / SP Flash Tool + Fastboot",
+    "usb_vid_pid": "0e8d:2000",
+    "stock_backup_required": true
+  },
+  "qualification_doc": "docs/QEMU-ARM64-SCAFFOLD-QUALIFICATION-20261225.md"
+}

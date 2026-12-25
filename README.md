@@ -58,7 +58,7 @@ SpiralGalaxy strictly separates **manufacturer-agnostic shared components** from
 | [`profiles/server/`](profiles/server/) · [`profiles/cluster/`](profiles/cluster/) | Hardened 24/7 micro-server workload units (`spiral-battery-guard`, loopback-only Prometheus `node_exporter`, WireGuard mesh, overlay headroom watchdog) and multi-node ARM64 cluster mesh generator (`tools/gen_cluster_mesh.py`) |
 | [`verifiers/`](verifiers/) | Static C Ed25519/SHA-256 verifiers (`SPGROOT1`, `SPGSSH01`, `SPGWIFI1`, `SPGRFS01`), kernel write-window toggle, `spiral-powerctl` (`reboot`/`poweroff`), and atomic A/B OTA slot state machine (`spiral-ota-slot`) |
 | [`devices/<manufacturer>/<model>/`](devices/) | Declarative `port.json`, pinned upstream patch manifest, board patches, and kernel config fragments (start from [`devices/_template/`](devices/_template/)) |
-| [`tools/`](tools/) · [`docker/`](docker/) | Profile-driven host tools (`build_release.py`, `gen_cluster_mesh.py`, `fetch_upstream_patches.py`, `sboot_sparse.py`, `aosp_sparse.py`, `pack_boot.py`, `pack_gki_v4.py`, `collect-physical-boot.sh`, `model_gate.py`) and reproducible Debian 12 builder container (`docker/Dockerfile.builder`) |
+| [`tools/`](tools/) · [`docker/`](docker/) | Profile-driven host tools (`build_release.py`, `run_qemu_scaffold.py`, `gen_cluster_mesh.py`, `fetch_upstream_patches.py`, `sboot_sparse.py`, `aosp_sparse.py`, `pack_boot.py`, `pack_gki_v4.py`, `collect-physical-boot.sh`, `model_gate.py`) and reproducible Debian 12 builder container (`docker/Dockerfile.builder`) |
 | [`tests/`](tests/) | Automated Python unit and schema-conformance tests |
 | [`docs/`](docs/) | Architecture records, preflight decision cards, and hardware qualification reports |
 
@@ -74,7 +74,8 @@ To add a new device port without touching shared Rust, C, or initramfs code, fol
 | `samsung` | `SM-G950N` | `KR` | `exynos8895` | `HOLD` (`external-report`) | [Status](devices/samsung/sm-g950n/README.md) |
 | `samsung` | `SM-G988N` | `KR` | `sm8250` | `hardware-verified` | [Port README](devices/samsung/sm-g988n/README.md) · [Qualification](docs/G988N-QUALIFICATION-20261224.md) |
 | `google` | `PIXEL-10` | `GLOBAL` | `tensor-g5` | `hardware-verified` | [Port README](devices/google/pixel-10/README.md) · [Qualification](docs/PIXEL10-QUALIFICATION-20261225.md) |
-| `lenovo` | `TB350FU` | `GLOBAL` | `mt6789` | `catalog-only` | [MediaTek Preflight Target](devices/lenovo/tb350fu/README.md) |
+| `qemu` | `ARM64-VIRT` | `GLOBAL` | `virt-arm64` | `vm-verified` | [Zero-Hardware Reference Scaffold](devices/qemu/arm64-virt/README.md) · [QEMU Qualification](docs/QEMU-ARM64-SCAFFOLD-QUALIFICATION-20261225.md) |
+| `lenovo` | `TB350FU` | `GLOBAL` | `mt6789` | `catalog-only` (`draft` QEMU scaffold) | [MediaTek Preflight Target](devices/lenovo/tb350fu/README.md) · [QEMU Qualification](docs/QEMU-ARM64-SCAFFOLD-QUALIFICATION-20261225.md) |
 | *Your device* | *Any ARM64 model* | *Exact* | *Any SoC* | *Contributions welcome* | [Port Template](devices/_template/README.md) |
 
 ---

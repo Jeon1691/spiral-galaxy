@@ -61,14 +61,16 @@ def init_keys(out_dir: Path, force: bool = False) -> dict[str, str]:
     der_bytes = pub_der.read_bytes()
     if len(der_bytes) != 44:
         raise RuntimeError(f"Unexpected Ed25519 SPKI DER length: {len(der_bytes)}")
+    raw_pub = der_bytes[12:]
+    assert len(raw_pub) == 32
 
-    hex_items = ", ".join(f"0x{b:02x}" for b in der_bytes)
+    hex_items = ", ".join(f"0x{b:02x}" for b in raw_pub)
     pub_hdr.write_text(
         "/* SPDX-License-Identifier: GPL-2.0-only */\n"
         "/* Generated offline by tools/build_release.py — DO NOT COMMIT private keys. */\n"
         "#ifndef SPIRAL_RELEASE_PUB_H\n"
         "#define SPIRAL_RELEASE_PUB_H\n"
-        f"static const unsigned char spiral_release_pub_der[{len(der_bytes)}] = {{\n"
+        "static const unsigned char release_pub[32] = {\n"
         f"    {hex_items}\n"
         "};\n"
         "#endif\n",
@@ -162,9 +164,20 @@ def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, re
 
     # Select sparse & boot tools declaratively from port.json
     sparse_fmt = profile["storage"]["sparse_format"]
-    sparse_tool = "tools/sboot_sparse.py" if sparse_fmt == "samsung-sboot-32x16" else "tools/aosp_sparse.py"
+    if sparse_fmt == "samsung-sboot-32x16":
+        sparse_tool = "tools/sboot_sparse.py"
+    elif sparse_fmt == "aosp-28x12":
+        sparse_tool = "tools/aosp_sparse.py"
+    else:
+        sparse_tool = "tools/run_qemu_scaffold.py"
     kernel_base = profile["boot"]["kernel_base"]
-    boot_tool = "tools/pack_gki_v4.py" if "gki" in kernel_base else "tools/pack_boot.py"
+    boot_fmt = profile["boot"]["format"]
+    if boot_fmt == "efi":
+        boot_tool = "tools/run_qemu_scaffold.py"
+    elif "gki" in kernel_base:
+        boot_tool = "tools/pack_gki_v4.py"
+    else:
+        boot_tool = "tools/pack_boot.py"
 
     configs_dir = port_path.parent / "kernel/configs"
     config_fragments = sorted(str(p.relative_to(repo)) for p in configs_dir.glob("*.fragment")) if configs_dir.is_dir() else []
@@ -231,10 +244,11 @@ def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, re
 def seal_rootfs(rootfs_path: Path, priv_key_path: Path, out_path: Path) -> dict[str, Any]:
     """Stream-hash `rootfs_path` and append an SPGROOT1 4096-byte Ed25519 seal block.
 
-    Seal block layout (4096 bytes):
-      [0..8)   b"SPGROOT1"
-      [8..16)  uint64_le payload_bytes
-      [16..48) raw 32-byte SHA-256 of payload
+    Seal block layout (4096 bytes — wire-compatible with verifiers/verify-sealed-root.c):
+      [0..8)    b"SPGROOT1"
+      [8..12)   uint32_be version (1)
+      [12..16)  uint32_be payload_bytes
+      [16..48)  raw 32-byte SHA-256 of payload
       [48..112) raw 64-byte Ed25519 signature over bytes [0..48)
       [112..4096) zero padding
     """
@@ -251,11 +265,11 @@ def seal_rootfs(rootfs_path: Path, priv_key_path: Path, out_path: Path) -> dict[
             dst.write(chunk)
             size += len(chunk)
 
-        if size == 0 or size % 4096 != 0:
-            raise ValueError(f"Rootfs size must be a positive multiple of 4096 bytes (got {size})")
+        if size == 0 or size % 4096 != 0 or size > 0xFFFFFFFF:
+            raise ValueError(f"Rootfs size must be a positive 4K-aligned uint32 (got {size})")
 
         digest = h.digest()
-        signed_hdr = MAGIC_SPGROOT1 + struct.pack("<Q", size) + digest
+        signed_hdr = MAGIC_SPGROOT1 + struct.pack(">II", 1, size) + digest
         with tempfile.TemporaryDirectory() as td:
             msg_p = Path(td) / "hdr.bin"
             sig_p = Path(td) / "hdr.sig"
@@ -293,7 +307,9 @@ def verify_seal(sealed_path: Path, pub_der_path: Path) -> dict[str, Any]:
 
     if len(trailer) != SEAL_AREA_BYTES or trailer[:8] != MAGIC_SPGROOT1:
         raise ValueError("Missing or invalid SPGROOT1 magic")
-    declared_len = struct.unpack("<Q", trailer[8:16])[0]
+    version, declared_len = struct.unpack(">II", trailer[8:16])
+    if version != 1:
+        raise ValueError(f"Unsupported SPGROOT1 version {version}")
     if declared_len != payload_len:
         raise ValueError(f"Declared payload length {declared_len} != actual {payload_len}")
     expected_digest = trailer[16:48]
