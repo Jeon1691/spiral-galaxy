@@ -1,10 +1,51 @@
 <p align="center">
-  <img src="docs/assets/spiral-galaxy-logo.png" alt="SpiralGalaxy" width="640" />
+  <img src="docs/assets/spiral-galaxy-logo.png" alt="SpiralGalaxy" width="560" />
 </p>
 
 <h1 align="center">SpiralGalaxy</h1>
 
-**SpiralGalaxy** is a long-term open-source platform for turning retired mobile hardware across vendors and SoCs into hardened, fail-closed, headless native **Linux ARM64** micro-servers (**Debian 12/13/sid, Ubuntu 24.04+, Alpine Linux musl, Fedora, Arch Linux ARM, or custom ARM64 rootfses**) — running directly on mainline Linux with cryptographic rootfs verification, kernel-enforced storage write boundaries, sustained power management, and autonomous cold boots (no Android userland, no containers).
+<p align="center">
+  <strong>Self-healing physical multi-phone, multi-SoC Linux ARM64 server clusters — no Android userland, fail-closed storage guard, autonomous outage recovery.</strong>
+</p>
+
+**SpiralGalaxy** is not a single-phone Linux boot demo. It turns retired mobile silicon across vendors and SoCs into a **live, fault-tolerant physical ARM64 Linux cluster** where surviving nodes keep serving requests when a phone loses power or Wi-Fi, and the returning node automatically rejoins the encrypted WireGuard mesh, Podman load balancer, and telemetry federation with zero data loss — supporting **20 ARM64 Linux distributions** (**Debian 12/13/sid, Devuan, Ubuntu, Alpine musl, Fedora, Rocky, Alma, openSUSE, Arch, Void, Gentoo, NixOS**, or custom rootfses).
+
+---
+
+## Live Physical 3-Phone Self-Healing Cluster (Verified on Real Silicon)
+
+Three physical smartphones spanning **three distinct SoC generations** run mainline Linux simultaneously over an encrypted full-mesh kernel WireGuard overlay (`wg0`, `10.77.0.1–3`), symmetric Caddy `:8089/cluster` round-robin across Podman OCI containers, bidirectional Prometheus `:9100` scraping, and a live 12-container Open5GS 5G SA Core:
+
+```mermaid
+flowchart LR
+    REQ["Client Traffic (:8089/cluster)"] --> S8["Galaxy S8+ (Exynos 8895 · 10.77.0.1)"]
+    REQ --> S21["Galaxy S21 (Exynos 2100 · 10.77.0.2 · Open5GS 5GC)"]
+    REQ --> S20["Galaxy S20 Ultra (Snapdragon 865 · 10.77.0.3 · SCTP/RAN)"]
+    S8 <-->|"Encrypted wg0"| S21
+    S21 <-->|"wg0 + 3GPP NGAP/GTP-U"| S20
+    S8 <-->|"Encrypted wg0"| S20
+    S20 -.->|"Power / Wi-Fi Drop"| FAIL["Peers keep serving HTTP 200 (0% downtime)"]
+    FAIL -.->|"Auto-Boot (37s) / Wi-Fi (1s)"| HEAL["Auto-rejoin wg0 + 3-node LB + 100% canary SHA-256"]
+```
+
+| Physical Node | SoC / Mainline Kernel | Live Cluster Role | Wall Power & Thermal (81 Live Samples) |
+|---|---|---|---|
+| **Samsung Galaxy S8+** (`SM-G955N`) | Exynos 8895 · `6.18 r31` (Slot B) | `10.77.0.1` · HA Gateway, Podman OCI, Prometheus | `0.00 mA` buck-bypass (`0x14↔0x15` verified) · SoC `50–51 °C` |
+| **Samsung Galaxy S21 5G** (`SM-G991N`) | Exynos 2100 · `7.3-rc5 r3` (SCTP/GTP) | `10.77.0.2` · **12-container Open5GS 2.7.2 5GC**, HA Gateway, Podman | `ICL 900 mA` · Bat `34.5 °C` · SoC `64–65 °C` · `4.39 GB/s` SHA-256 |
+| **Samsung Galaxy S20 Ultra** (`SM-G988N`) | Snapdragon 865 · `6.18 r13-sctp` | `10.77.0.3` · 5G RAN/SCTP Compute, HA Gateway, Podman | `ICL 525 mA` · Bat `30.8 °C` · SoC `39.5–41.8 °C` · `4.35 GB/s` SHA-256 |
+
+### Real-Hardware Outage, Failover & Zero-Touch Rejoin Results
+
+| Real Fault Test on Physical Silicon | Surviving Cluster Behavior | Returning Node Auto-Heal | Persistent Data Integrity |
+|---|---|---|---|
+| **Cold Power-Cycle (`sync; /sbin/reboot` on S20 Ultra)** | S8+ & S21 stayed `14/14` reachable (**0% downtime**, all 13 S21 containers incl. Open5GS uninterrupted) | Autonomously booted back in **`~37 s`** (new `BOOT_ID`), auto-started `4/4` services + Podman + `wg0`, rejoined **6/6** 3-phone round-robin (`SM-G988N → SM-G955N → SM-G991N`) | **`canary_intact=true`** (`SHA-256` 100% byte-identical across all 3 phones) |
+| **12 s 802.11 Wi-Fi Blackout (6× `iw disconnect` on S20 Ultra)** | S8+ `:8089/cluster` served **`HTTP 200` (4/4)** throughout outage | `wpa_supplicant` restored carrier in **`≤ 1 s`**, renewed both `wg0` handshakes, resumed **6/6** 3-node LB with zero manual commands | **`canary_intact=true`** (`SHA-256` unchanged) |
+| **Battery-Only Cold Boot (B3, Host USB Unplugged)** | Peer Caddy gateway served 100% traffic during reboot | Autonomous Wi-Fi boot with pre-pinned host keys & automatic `wg0` + Caddy LB heal on S8+, S20 Ultra, S21, and Pixel 10 | Sealed `SPGROOT1` + bounded overlay verified (`FIXTURE_SHA256` exact) |
+| **Inter-Phone 3GPP 5G SA Signaling (S20 Ultra ↔ S21)** | Full-mesh encrypted `wg0` (`5.1 ms` min RTT, `0%` loss) | Real **`NGSetupRequest → NGSetupResponse`** (`amfName=spiral-amf0`, `gnb 1`) over kernel SCTP `:38412` + **`GTP-U Echo`** `:2152` decoded in `tshark` | Subscriber `001010000000001` persisted in MongoDB 7 |
+
+> **Full Evidence Reports**: [3-Phone Wall-Power, Thermal & Outage-Recovery Report](docs/HOMELAB-RESILIENCE-REPORT-20261226.md) · [S21 Qualification & HA Cluster](docs/G991N-QUALIFICATION-20261225.md) · [Open5GS 5GC + SDR/Baseband Lab](docs/OPEN5GS-SDR-BASEBAND-LAB.md) · [20-Distro Multi-OS Guide](docs/MULTI-OS-ROOTFS.md)
+>
+> **Website & Artifacts**: **[spiral-galaxy.develicit.dev](https://spiral-galaxy.develicit.dev)** · **[English GitHub Wiki](https://github.com/Jeon1691/spiral-galaxy/wiki)** · `docker pull ghcr.io/jeon1691/spiral-galaxy-builder:latest`
 
 ---
 
@@ -20,8 +61,6 @@ Millions of capable ARM64 smartphones and tablets become e-waste every year when
 
 > **Hardware Safety Notice**
 > Never flash boot or partition images built for one hardware model/revision onto another. No proprietary vendor firmware, bootloaders, wireless blobs, or private keys are distributed in this repository.
-
-> **Website & Documentation**: Visit **[spiral-galaxy.develicit.dev](https://spiral-galaxy.develicit.dev)**, explore the **[English GitHub Wiki](https://github.com/Jeon1691/spiral-galaxy/wiki)**, or pull the prebuilt multi-arch Debian 12 builder container (`docker pull ghcr.io/jeon1691/spiral-galaxy-builder:latest`).
 
 ---
 
