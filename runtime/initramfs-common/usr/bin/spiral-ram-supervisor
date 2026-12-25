@@ -44,6 +44,7 @@ setup_wifi() (
     done
     dropbear -w -s -j -k -T 3 -p "[${SPIRAL_WIFI_IPV6}%wlan0]:${SPIRAL_SSH_PORT}" -P "$private/dropbear-wlan.pid" -r /run/host-ed25519 || exit 79
     report wifi "WIFI_CONNECTED LINK_LOCAL_ONLY ${SPIRAL_WIFI_IPV6}"
+    [ -x /usr/bin/spiral-debian-server ] && /usr/bin/spiral-debian-server &
 )
 setup_rootfs() (
     set -eu

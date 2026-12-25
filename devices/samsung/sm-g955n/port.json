@@ -34,7 +34,7 @@
     "sealed_root_bytes": 805306368,
     "seal_area_bytes": 4096,
     "writable_offset_bytes": 1073741824,
-    "writable_length_bytes": 268435456,
+    "writable_length_bytes": 8589934592,
     "sparse_format": "samsung-sboot-32x16"
   },
   "network": {
@@ -57,5 +57,5 @@
     "usb_vid_pid": "04e8:685d",
     "stock_backup_required": true
   },
-  "qualification_doc": "docs/G955N-R25-QUALIFICATION-20261224.md"
+  "qualification_doc": "docs/G955N-R27-SERVER-QUALIFICATION-20261225.md"
 }

@@ -68,6 +68,7 @@ jobs:
           cc -O2 -Wall -Wextra -Werror verifiers/verify-wifi-profile.c -o /tmp/v-wifi -lcrypto
           cc -O2 -Wall -Wextra -Werror verifiers/verify-release.c -o /tmp/v-rel -lcrypto
           cc -O2 -Wall -Wextra -Werror verifiers/spiral-data-toggle.c -o /tmp/v-tog
+          cc -O2 -Wall -Wextra -Werror verifiers/spiral-powerctl.c -o /tmp/v-pwr
 
       - name: Compile-check and self-test native DRM/fbdev status UI
         run: |

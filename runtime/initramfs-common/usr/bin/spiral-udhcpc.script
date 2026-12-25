@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# BusyBox udhcpc callback for SpiralGalaxy IPv4 DHCP + DNS without touching static IPv6 link-local.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+event="${1:-}"
+[ -n "${interface:-}" ] || exit 0
+overlay="/run/spiral-private/persist-root"
+
+case "$event" in
+  deconfig)
+    busybox ip -4 addr flush dev "$interface" 2>/dev/null || :
+    ;;
+  bound|renew)
+    prefix="${mask:-24}"
+    busybox ip -4 addr flush dev "$interface" 2>/dev/null || :
+    busybox ip -4 addr add "${ip}/${prefix}" dev "$interface"
+    if [ -n "${router:-}" ]; then
+      for gw in $router; do
+        busybox ip -4 route replace default via "$gw" dev "$interface" 2>/dev/null && break || :
+      done
+    fi
+    : > /run/spiral-resolv.conf
+    for ns in ${dns:-}; do
+      printf 'nameserver %s\n' "$ns" >> /run/spiral-resolv.conf
+    done
+    [ -s /run/spiral-resolv.conf ] || printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /run/spiral-resolv.conf
+    busybox chmod 644 /run/spiral-resolv.conf
+    busybox cp -f /run/spiral-resolv.conf /etc/resolv.conf 2>/dev/null || :
+    if [ -d "$overlay/etc" ]; then
+      busybox cp -f /run/spiral-resolv.conf "$overlay/etc/resolv.conf" 2>/dev/null || :
+      busybox chmod 644 "$overlay/etc/resolv.conf" 2>/dev/null || :
+    fi
+    printf 'IPV4=%s PREFIX=%s GATEWAY=%s DNS=%s\n' "${ip:-none}" "$prefix" "${router:-none}" "${dns:-none}" > /run/spiral-diag/ipv4
+    busybox chmod 644 /run/spiral-diag/ipv4
+    ;;
+esac

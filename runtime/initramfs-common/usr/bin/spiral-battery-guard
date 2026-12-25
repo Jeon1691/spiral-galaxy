@@ -184,6 +184,9 @@ evaluate_once() {
     applied="$hw_mode"
   fi
 
+  # Re-read hardware status after applying control action
+  st=$(read_str "$bat_dir/status" "$st")
+
   write_status "BATTERY_GUARD cap=${cap}% temp_c10=${temp} status=${st} paused=${PAUSED} reason=${reason} action=${applied} window=${LOW_PCT}-${HIGH_PCT}%"
 }
 

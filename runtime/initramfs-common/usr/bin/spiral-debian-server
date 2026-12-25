@@ -1,0 +1,234 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Bring up SpiralGalaxy Debian ARM64 server environment inside persist-root overlay:
+# 1. Obtain LAN IPv4 + DNS via DHCP (leaving static IPv6 link-local untouched)
+# 2. Mount /proc, /sys, cgroup2, /dev, /dev/pts, and an isolated tmpfs /run
+# 3. Sync wall-clock UTC via HTTP Date header so HTTPS/TLS (apt) verifies cleanly
+# 4. Provision native reboot/poweroff helpers and the spiral-service CLI
+# 5. Launch key-only Debian OpenSSH server on SPIRAL_DEBIAN_SSH_PORT (default 2223)
+# 6. Execute user-enabled boot services in /etc/spiral/autostart.d/*
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+SPIRAL_DEVICE_MODEL="spiral"
+SPIRAL_DEBIAN_SSH_PORT="2223"
+[ -r /etc/spiral-device.conf ] && . /etc/spiral-device.conf
+
+priv=/run/spiral-private
+overlay="$priv/persist-root"
+log=/run/spiral-diag/server.log
+: > "$log"
+busybox chmod 644 "$log"
+
+report_srv() {
+  printf '%s\n' "$1" > /run/spiral-diag/server
+  busybox chmod 644 /run/spiral-diag/server
+  printf '%s\n' "$1" >> "$log"
+}
+
+report_srv "SERVER_INIT_START"
+
+# Wait up to 15s for DISK_OVERLAY persistence to be ready
+n=0
+while [ ! -s "$priv/persistence-ready" ] && [ "$n" -lt 15 ]; do
+  sleep 1
+  n=$((n + 1))
+done
+if [ ! -s "$priv/persistence-ready" ] || [ ! -d "$overlay/usr" ]; then
+  report_srv "SERVER_SKIPPED_NO_OVERLAY"
+  exit 0
+fi
+
+# 1. DHCPv4 on wlan0 (non-fatal if AP is IPv6-only or lacks DHCPv4)
+if [ -d /sys/class/net/wlan0 ] && [ -x /usr/bin/spiral-udhcpc.script ]; then
+  busybox udhcpc -t 6 -T 2 -n -q -i wlan0 -s /usr/bin/spiral-udhcpc.script >> "$log" 2>&1 || \
+    printf 'UDHCPC_NONFATAL_FAIL\n' >> "$log"
+fi
+
+# 2. Prepare Debian chroot runtime mounts
+busybox mkdir -p "$overlay/proc" "$overlay/sys" "$overlay/dev" "$overlay/dev/pts" \
+  "$overlay/run" "$overlay/tmp" "$overlay/var/tmp" "$overlay/var/log" \
+  "$overlay/root/.ssh" "$overlay/etc/ssh" "$overlay/etc/spiral/autostart.d" \
+  "$overlay/usr/local/sbin" "$overlay/usr/local/bin"
+busybox chmod 1777 "$overlay/tmp" "$overlay/var/tmp"
+busybox chmod 755 "$overlay/dev" "$overlay/etc/spiral/autostart.d" "$overlay/usr/local/sbin" "$overlay/usr/local/bin"
+busybox chmod 700 "$overlay/root/.ssh"
+
+mountpoint_ok() {
+  busybox awk -v t="$1" '$2==t {ok=1} END {exit !ok}' /proc/mounts 2>/dev/null
+}
+
+mountpoint_ok "$overlay/proc" || mount -t proc -o nosuid,nodev,noexec proc "$overlay/proc" >> "$log" 2>&1 || :
+mountpoint_ok "$overlay/sys"  || mount -t sysfs -o nosuid,nodev,noexec sysfs "$overlay/sys" >> "$log" 2>&1 || :
+busybox mkdir -p "$overlay/sys/fs/cgroup" 2>/dev/null || :
+mountpoint_ok "$overlay/sys/fs/cgroup" || mount -t cgroup2 none "$overlay/sys/fs/cgroup" >> "$log" 2>&1 || :
+mountpoint_ok "$overlay/dev"  || mount --bind /dev "$overlay/dev" >> "$log" 2>&1 || :
+mountpoint_ok "$overlay/dev/pts" || mount -t devpts -o gid=5,mode=620,ptmxmode=0666 devpts "$overlay/dev/pts" >> "$log" 2>&1 || :
+mountpoint_ok "$overlay/run"  || mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$overlay/run" >> "$log" 2>&1 || :
+busybox mkdir -m 0755 -p "$overlay/run/sshd" "$overlay/run/lock" >> "$log" 2>&1 || :
+
+# Ensure standard device node & apt/dpkg directory permissions
+busybox chmod 666 /dev/null /dev/zero /dev/urandom /dev/ptmx 2>/dev/null || :
+[ -c /dev/net/tun ] && busybox chmod 666 /dev/net/tun 2>/dev/null || :
+busybox mkdir -p "$overlay/var/cache/apt/archives/partial" "$overlay/var/lib/apt/lists/partial"
+busybox chmod 755 "$overlay/var/cache/apt/archives" "$overlay/var/lib/apt/lists" 2>/dev/null || :
+busybox chown 42:0 "$overlay/var/cache/apt/archives/partial" "$overlay/var/lib/apt/lists/partial" 2>/dev/null || \
+  busybox chmod 777 "$overlay/var/cache/apt/archives/partial" "$overlay/var/lib/apt/lists/partial" 2>/dev/null || :
+
+# Mirror DNS and /etc/hosts
+if [ -s /run/spiral-resolv.conf ]; then
+  busybox cp -f /run/spiral-resolv.conf "$overlay/etc/resolv.conf"
+  busybox chmod 644 "$overlay/etc/resolv.conf"
+fi
+if [ ! -s "$overlay/etc/hosts" ]; then
+  host_slug=$(printf '%s' "$SPIRAL_DEVICE_MODEL" | busybox tr 'A-Z' 'a-z')
+  printf '127.0.0.1 localhost spiral-%s\n::1 localhost ip6-localhost\n' "$host_slug" > "$overlay/etc/hosts"
+  busybox chmod 644 "$overlay/etc/hosts"
+fi
+
+# 3. Sync wall-clock UTC via HTTP Date header so HTTPS/TLS apt repos verify cleanly
+clock_sync="UNSYNCED"
+for url in http://deb.debian.org/ http://1.1.1.1/; do
+  hdr_date=$(busybox chroot "$overlay" /usr/bin/curl -sI --max-time 6 "$url" 2>/dev/null | \
+    busybox awk -F': ' 'tolower($1)=="date" {sub(/\r$/,"",$2); print $2; exit}')
+  if [ -n "$hdr_date" ]; then
+    if busybox chroot "$overlay" /usr/bin/date -u -s "$hdr_date" >> "$log" 2>&1; then
+      clock_sync=$(busybox chroot "$overlay" /usr/bin/date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo OK)
+      break
+    fi
+  fi
+done
+printf 'CLOCK_SYNC=%s\n' "$clock_sync" >> "$log"
+
+# 4. Provision native reboot/poweroff helpers and spiral-service CLI inside Debian
+if [ -x /usr/bin/spiral-powerctl ]; then
+  if [ ! -x "$overlay/usr/local/sbin/spiral-powerctl" ] || ! cmp -s /usr/bin/spiral-powerctl "$overlay/usr/local/sbin/spiral-powerctl" 2>/dev/null; then
+    busybox cp -f /usr/bin/spiral-powerctl "$overlay/usr/local/sbin/spiral-powerctl"
+    busybox chmod 755 "$overlay/usr/local/sbin/spiral-powerctl"
+  fi
+  busybox ln -sf /usr/local/sbin/spiral-powerctl "$overlay/usr/local/sbin/spiral-reboot"
+  busybox ln -sf /usr/local/sbin/spiral-powerctl "$overlay/usr/local/sbin/spiral-poweroff"
+  [ -e "$overlay/sbin/reboot" ]   || busybox ln -sf /usr/local/sbin/spiral-powerctl "$overlay/sbin/reboot"
+  [ -e "$overlay/sbin/poweroff" ] || busybox ln -sf /usr/local/sbin/spiral-powerctl "$overlay/sbin/poweroff"
+fi
+
+if [ ! -x "$overlay/usr/local/bin/spiral-service" ]; then
+  busybox cat > "$overlay/usr/local/bin/spiral-service" <<'SVC_CLI'
+#!/bin/sh
+set -eu
+DIR="/etc/spiral/autostart.d"
+mkdir -p "$DIR"
+cmd="${1:-list}"
+name="${2:-}"
+usage() {
+  echo "Usage: spiral-service {list|start|stop|restart|status|enable|disable} [service-script]" >&2
+  exit 64
+}
+case "$cmd" in
+  list)
+    found=0
+    for f in "$DIR"/*; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      found=1
+      base=$(basename "$f")
+      if [ -x "$f" ]; then en="enabled"; else en="disabled"; fi
+      st="unknown"
+      if [ -x "$f" ]; then
+        st=$("$f" status 2>/dev/null | head -n 1 || echo "stopped")
+      fi
+      printf '%-24s %-10s %s\n' "$base" "$en" "$st"
+    done
+    [ "$found" = 1 ] || echo "(no services in $DIR)"
+    ;;
+  start|stop|restart|status)
+    [ -n "$name" ] || usage
+    f="$DIR/$name"
+    [ -f "$f" ] && [ ! -L "$f" ] || { echo "Not found: $f" >&2; exit 1; }
+    exec /bin/sh "$f" "$cmd"
+    ;;
+  enable)
+    [ -n "$name" ] || usage
+    f="$DIR/$name"
+    [ -f "$f" ] && [ ! -L "$f" ] || { echo "Not found: $f" >&2; exit 1; }
+    chmod 755 "$f"
+    echo "ENABLED $name"
+    ;;
+  disable)
+    [ -n "$name" ] || usage
+    f="$DIR/$name"
+    [ -f "$f" ] && [ ! -L "$f" ] || { echo "Not found: $f" >&2; exit 1; }
+    chmod 644 "$f"
+    echo "DISABLED $name"
+    ;;
+  *) usage ;;
+esac
+SVC_CLI
+  busybox chmod 755 "$overlay/usr/local/bin/spiral-service"
+fi
+
+# 5. Provision key-only authorized_keys and host key for Debian OpenSSH
+if [ -r /home/spiral/.ssh/authorized_keys ]; then
+  busybox awk '{ for (i=1; i<=NF; i++) if ($i ~ /^ssh-ed25519$/) { print $i, $(i+1), $(i+2); break } }' \
+    /home/spiral/.ssh/authorized_keys > "$overlay/root/.ssh/authorized_keys"
+  busybox chmod 600 "$overlay/root/.ssh/authorized_keys"
+  busybox chown 0:0 "$overlay/root/.ssh/authorized_keys"
+fi
+
+if [ ! -s "$overlay/etc/ssh/ssh_host_ed25519_key" ]; then
+  busybox chroot "$overlay" /usr/bin/ssh-keygen -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key >> "$log" 2>&1 || :
+fi
+
+busybox cat > "$overlay/etc/ssh/sshd_config.spiral" <<SSHD_EOF
+Port ${SPIRAL_DEBIAN_SSH_PORT}
+AddressFamily any
+ListenAddress 0.0.0.0
+ListenAddress ::
+HostKey /etc/ssh/ssh_host_ed25519_key
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+ChallengeResponseAuthentication no
+UsePAM no
+PrintMotd no
+PidFile /run/spiral-debian-sshd.pid
+Subsystem sftp internal-sftp
+SSHD_EOF
+busybox chmod 600 "$overlay/etc/ssh/sshd_config.spiral"
+
+if busybox chroot "$overlay" /usr/sbin/sshd -t -f /etc/ssh/sshd_config.spiral >> "$log" 2>&1; then
+  busybox chroot "$overlay" /usr/sbin/sshd -f /etc/ssh/sshd_config.spiral >> "$log" 2>&1
+  ipv4_val="none"
+  [ -r /run/spiral-diag/ipv4 ] && ipv4_val=$(busybox cat /run/spiral-diag/ipv4)
+  report_srv "DEBIAN_SSHD_READY port=${SPIRAL_DEBIAN_SSH_PORT} clock=${clock_sync} ${ipv4_val}"
+else
+  report_srv "DEBIAN_SSHD_CONFIG_FAILED"
+fi
+
+# 6. Fault-isolated boot autostart runner (/etc/spiral/autostart.d/*)
+svc_log="$overlay/var/log/spiral-autostart.log"
+: > "$svc_log"
+busybox chmod 644 "$svc_log"
+svc_summary=""
+for script in "$overlay"/etc/spiral/autostart.d/*; do
+  [ -f "$script" ] && [ ! -L "$script" ] && [ -x "$script" ] || continue
+  sname=$(busybox basename "$script")
+  printf '=== AUTOSTART %s ===\n' "$sname" >> "$svc_log"
+  rc=0
+  busybox chroot "$overlay" /bin/sh -c \
+    'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin exec "$1" start' \
+    _ "/etc/spiral/autostart.d/$sname" >> "$svc_log" 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    svc_summary="${svc_summary}${sname}:OK "
+  else
+    svc_summary="${svc_summary}${sname}:FAIL(${rc}) "
+  fi
+done
+if [ -z "$svc_summary" ]; then
+  svc_summary="AUTOSTART_NONE"
+else
+  svc_summary="AUTOSTART_DONE ${svc_summary}"
+fi
+printf '%s\n' "$svc_summary" > /run/spiral-diag/services
+busybox chmod 644 /run/spiral-diag/services
+printf 'SERVICES=%s\n' "$svc_summary" >> "$log"

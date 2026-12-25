@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 
-#define MAX77865_CNFG_00 0xb7
-#define MAX77865_WDTEN   (1u << 4)
-#define MAX77865_CNFG_06 0xbd
-#define MAX77865_WDTCLR  (1u << 0)
+#define MAX77865_CNFG_00   0xb7
+#define MAX77865_MODE_CHG  (1u << 0)
+#define MAX77865_MODE_BUCK (1u << 2)
+#define MAX77865_WDTEN     (1u << 4)
+#define MAX77865_CNFG_06   0xbd
+#define MAX77865_WDTCLR    (1u << 0)
 
 struct mock_i2c {
     int cnfg00_ret;
@@ -30,6 +33,23 @@ static int kick_wdt_policy(struct mock_i2c *m, int online, uint64_t *kicks) {
     if (m->write_ret == 0)
         (*kicks)++;
     return 1;
+}
+
+static int set_charging_enabled_policy(struct mock_i2c *m, bool enable) {
+    int cnfg00 = m->cnfg00_ret;
+    if (cnfg00 < 0)
+        return cnfg00;
+    uint8_t new_val;
+    if (enable)
+        new_val = (uint8_t)((cnfg00 | MAX77865_MODE_BUCK | MAX77865_MODE_CHG) & 0xff);
+    else
+        new_val = (uint8_t)(((cnfg00 & ~MAX77865_MODE_CHG) | MAX77865_MODE_BUCK) & 0xff);
+    m->write_count++;
+    m->last_reg = MAX77865_CNFG_00;
+    m->last_val = new_val;
+    if (m->write_ret == 0)
+        m->cnfg00_ret = new_val;
+    return m->write_ret;
 }
 
 int main(void) {
@@ -64,6 +84,25 @@ int main(void) {
     assert(kick_wdt_policy(&m6, 0x20, &kicks) == 1);
     assert(m6.write_count == 1 && m6.last_val == 0x61 && kicks == 1);
 
-    puts("MAX77865_WDT_KEEPALIVE_UNIT_TESTS_OK");
+    /* 6. Charge pause clears CHG while preserving WDTEN & forcing BUCK ON (0x15 -> 0x14) */
+    struct mock_i2c c1 = { .cnfg00_ret = 0x15, .write_ret = 0 };
+    assert(set_charging_enabled_policy(&c1, false) == 0);
+    assert(c1.write_count == 1 && c1.last_reg == 0xb7 && c1.last_val == 0x14 && c1.cnfg00_ret == 0x14);
+
+    /* 7. Charge resume restores CHG + BUCK + WDTEN (0x14 -> 0x15) */
+    assert(set_charging_enabled_policy(&c1, true) == 0);
+    assert(c1.write_count == 2 && c1.last_reg == 0xb7 && c1.last_val == 0x15 && c1.cnfg00_ret == 0x15);
+
+    /* 8. Charge pause never allows BUCK=0 brownout even from 0x00 */
+    struct mock_i2c c2 = { .cnfg00_ret = 0x00, .write_ret = 0 };
+    assert(set_charging_enabled_policy(&c2, false) == 0);
+    assert(c2.last_val == MAX77865_MODE_BUCK);
+
+    /* 9. I2C read error during charge toggle fails closed with zero writes */
+    struct mock_i2c c3 = { .cnfg00_ret = -5, .write_ret = 0 };
+    assert(set_charging_enabled_policy(&c3, false) == -5);
+    assert(c3.write_count == 0);
+
+    puts("MAX77865_WDT_AND_CHARGE_PAUSE_UNIT_TESTS_OK");
     return 0;
 }

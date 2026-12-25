@@ -10,7 +10,8 @@ BINS := \
 	spiral-verify-hostkey \
 	spiral-verify-wifi \
 	spiral-verify-release \
-	spiral-data-toggle
+	spiral-data-toggle \
+	spiral-powerctl
 
 .PHONY: all clean
 
@@ -38,6 +39,10 @@ spiral-verify-release: verify-release.c release-pub.h
 	$(STRIP) $@
 
 spiral-data-toggle: spiral-data-toggle.c
+	$(CC) $(CFLAGS) -static $< -o $@
+	$(STRIP) $@
+
+spiral-powerctl: spiral-powerctl.c
 	$(CC) $(CFLAGS) -static $< -o $@
 	$(STRIP) $@
 

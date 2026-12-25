@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SpiralGalaxy SM-G955N (dream2lteks / Exynos 8895) R27 full server kernel config fragment
+# Extends sm-g955n-r25.fragment with syscon reboot/poweroff, cgroups v2, namespaces,
+# seccomp, nftables, WireGuard, TUN, bridge/veth, BPF, and FUSE for 24/7 Debian 12 server workloads.
+
+CONFIG_LOCALVERSION="-spiral-g955n-r27"
+
+# Critical for 4 GiB DRAM (0x880000000 upper bank) + 32-bit PCIe DMA (BCM4361 brcmfmac)
+CONFIG_ZONE_DMA32=y
+CONFIG_SWIOTLB=y
+
+# Remote software reboot / poweroff via Exynos 8895 PMU syscon (board.dtb)
+CONFIG_POWER_RESET=y
+CONFIG_POWER_RESET_SYSCON=y
+CONFIG_POWER_RESET_SYSCON_POWEROFF=y
+CONFIG_REBOOT_MODE=y
+CONFIG_SYSCON_REBOOT_MODE=y
+
+# UFS storage (HS-B 2-lane) + guarded sd.c 8 GiB write window ([1 GiB, 9 GiB))
+CONFIG_SCSI_UFSHCD=y
+CONFIG_SCSI_UFSHCD_PLATFORM=y
+CONFIG_SCSI_UFS_EXYNOS=y
+CONFIG_PHY_SAMSUNG_UFS=y
+# CONFIG_SCSI_DEBUG is not set
+
+# Sealed rootfs + bounded 8 GiB ext4 overlay + loop + FUSE + tmpfs ACL/xattr
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_BLK_DEV_LOOP_MIN_COUNT=8
+CONFIG_EXT4_FS=y
+CONFIG_OVERLAY_FS=y
+CONFIG_FUSE_FS=y
+CONFIG_TMPFS_POSIX_ACL=y
+CONFIG_TMPFS_XATTR=y
+
+# Linux server primitives: timers, PTYs, cgroups v2, namespaces, seccomp, BPF
+CONFIG_POSIX_TIMERS=y
+CONFIG_UNIX98_PTYS=y
+CONFIG_RTC_CLASS=y
+CONFIG_CGROUPS=y
+CONFIG_MEMCG=y
+CONFIG_BLK_CGROUP=y
+CONFIG_CGROUP_PIDS=y
+CONFIG_CGROUP_CPUACCT=y
+CONFIG_CGROUP_SCHED=y
+CONFIG_CGROUP_FREEZER=y
+CONFIG_CGROUP_DEVICE=y
+CONFIG_NAMESPACES=y
+CONFIG_UTS_NS=y
+CONFIG_IPC_NS=y
+CONFIG_USER_NS=y
+CONFIG_PID_NS=y
+CONFIG_NET_NS=y
+CONFIG_SECCOMP=y
+CONFIG_SECCOMP_FILTER=y
+CONFIG_BPF_SYSCALL=y
+
+# Networking, firewall (nftables + iptables), VPN (WireGuard + TUN), containers (bridge/veth)
+CONFIG_NETFILTER=y
+CONFIG_NF_TABLES=y
+CONFIG_NF_TABLES_INET=y
+CONFIG_NF_TABLES_IPV4=y
+CONFIG_NF_TABLES_IPV6=y
+CONFIG_NF_CONNTRACK=y
+CONFIG_NF_NAT=y
+CONFIG_NFT_CT=y
+CONFIG_NFT_NAT=y
+CONFIG_NFT_MASQ=y
+CONFIG_NFT_REJECT=y
+CONFIG_IP_NF_IPTABLES=y
+CONFIG_TUN=y
+CONFIG_WIREGUARD=y
+CONFIG_BRIDGE=y
+CONFIG_VETH=y
+
+# Onboard WLAN PCIe + Broadcom BCM4361 (modular for controlled bring-up)
+CONFIG_PCI=y
+CONFIG_PCI_MSI=y
+CONFIG_PCI_EXYNOS8895_WLAN=m
+CONFIG_CFG80211=m
+CONFIG_WLAN=y
+CONFIG_WLAN_VENDOR_BROADCOM=y
+CONFIG_BRCMFMAC=m
+CONFIG_BRCMFMAC_PCIE=y
+
+# USB peripheral diagnostics gadget (CDC ACM + ECM)
+CONFIG_USB_DWC3=y
+CONFIG_USB_DWC3_GADGET=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_ACM=y
+CONFIG_USB_CONFIGFS_ECM=y
+
+# MAX77865 battery fuel gauge + charger WDT keepalive + safe charging_enabled control
+CONFIG_POWER_SUPPLY=y
+CONFIG_BATTERY_MAX17042=y
+
+# Simple framebuffer early boot console (1440x2960 handoff from uniLoader)
+CONFIG_DRM=y
+CONFIG_DRM_SIMPLEDRM=y
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+CONFIG_FONT_TER16x32=y

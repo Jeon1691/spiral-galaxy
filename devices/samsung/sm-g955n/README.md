@@ -1,13 +1,14 @@
 # Samsung Galaxy S8+ (`SM-G955N` / `KR` / `dream2lteks`)
 
-**Status: `hardware-verified` (R25 · Linux `6.18.0-spiral-g955n-r25` · Debian 12 ARM64)**
+**Status: `hardware-verified` (R27 Server · Linux `6.18.0-spiral-g955n-r27` · Debian 12 ARM64)**
 
 This directory contains the reference hardware-qualified device port definition and kernel artifacts for the Korean Samsung Galaxy S8+ (`SM-G955N`, `SKC`, Exynos 8895, `ro.revision=10`).
 
 ## Contents
 
-- [`port.json`](port.json): Declarative device profile validated against [`catalog/ports/samsung.json`](../../../catalog/ports/samsung.json) via `spiralctl port validate`.
-- [`kernel/`](kernel/): Pinned upstream patch manifest (`UPSTREAM-PATCHES.json`), R25 config fragment, MAX77865 WDT keepalive driver + unit tests, SCSI write-window guard, and DTS patch.
+- [`port.json`](port.json): Declarative device profile (`8 GiB` bounded writable window) validated against [`catalog/ports/samsung.json`](../../../catalog/ports/samsung.json) via `spiralctl port validate`.
+- [`kernel/`](kernel/): Pinned upstream patch manifest (`UPSTREAM-PATCHES.json`), R25 minimal and R27 full server config fragments, MAX77865 WDT keepalive + hardware `charging_enabled` driver + unit tests, SCSI write-window guard, and DTS patch.
+- Qualification reports: [`docs/G955N-R25-QUALIFICATION-20261224.md`](../../../docs/G955N-R25-QUALIFICATION-20261224.md) (baseline B1–B3) and [`docs/G955N-R27-SERVER-QUALIFICATION-20261225.md`](../../../docs/G955N-R27-SERVER-QUALIFICATION-20261225.md) (full server stack + R27 hardening).
 
 ## Verified Hardware Results (`R25`)
 
@@ -24,7 +25,17 @@ Verified on every physical boot:
 - **UFS HS-B 2-lane**: `Power mode changed to : FAST series_B G_1 L_2` (~235 MB/s sequential read; 768 MiB rootfs SHA-256 verification finishes in ~3–4 s instead of ~40 min on `UFS_PWM_G1`).
 - **Full 4 GiB DRAM with TZASC & DMA32 isolation**: `MemTotal: 3918576 kB` (`ZONE_DMA32` + `ZONE_NORMAL`), `secure-camera@d0000000` (20 MiB) and `secure-firmware@e0000000` (25 MiB) marked `no-map`.
 - **Sustained charging past bootloader WDT**: MAX77865 hardware charger watchdog (`~80 s`) kept alive via conditional `WDTCLR` (`0xBD |= 0x01`) only while external power is online (`wdt_kicks=0` on battery).
-- **Cryptographic integrity & least privilege**: Ed25519 + SHA-256 verification (`SPGROOT1`) before mounting `USERDATA`, kernel SCSI write guard limiting writes strictly to `[1 GiB, 1.25 GiB)` on audited `sda24`, non-root `UID=10001` forced-command Dropbear SSH and loopback health HTTP (`SPIRAL_DEBIAN_OK`).
+- **Cryptographic integrity & least privilege**: Ed25519 + SHA-256 verification (`SPGROOT1`) before mounting `USERDATA`, kernel SCSI write guard limiting writes strictly to `[1 GiB, 9 GiB)` (`8 GiB` bounded overlay, auto-expanded seamlessly from `256 MiB`) on audited `sda24`, non-root `UID=10001` forced-command Dropbear SSH and loopback health HTTP (`SPIRAL_DEBIAN_OK`).
+
+## Verified Production Server Stack (`R27`)
+
+Building on the `R25` baseline (which ran 16.5 h continuously with 11,577 charger WDT kicks and zero Wi-Fi errors), **`R27`** (`6.18.0-spiral-g955n-r27`) was qualified live on physical `SM-G955N` across `BOOT_COUNT 7 → 11` (see [`docs/G955N-R27-SERVER-QUALIFICATION-20261225.md`](../../../docs/G955N-R27-SERVER-QUALIFICATION-20261225.md)):
+
+- **Package manager & server workloads**: Live HTTPS `apt-get update` + installation of 20 Debian 12 ARM64 packages (`nginx-light`, `sqlite3`, `jq`, `nftables`, `wireguard-tools`, `python3-minimal`, `cron`; `143 → 163` total packages), dual-stack IPv4/IPv6 `nginx` LAN HTTP 200, kernel `nftables`, kernel `WireGuard` + `/dev/net/tun`, `cgroups v2` (`cpu io memory pids`), Linux namespaces (`unshare`), `Seccomp`, and HTTP UTC clock sync.
+- **Autonomous remote `reboot`/`poweroff`**: `CONFIG_POWER_RESET_SYSCON=y` + `CONFIG_SYSCON_REBOOT_MODE=y` + static `spiral-powerctl` (`/sbin/reboot`, `/sbin/poweroff`) verified with zero-touch remote SSH reboot (~18 s Wi-Fi return).
+- **Zero-touch service autostart**: `/etc/spiral/autostart.d/` + `spiral-service` CLI automatically launches `nginx` and `cron` on every boot (`AUTOSTART_DONE 10-nginx.sh:OK 20-cron.sh:OK`).
+- **Live hardware battery longevity control**: `g955n-max77865-input.c` exposes `/sys/class/power_supply/max77865-wired/charging_enabled` (`0x15 ↔ 0x14`, keeping `BUCK` + `WDTEN` active), enabling `spiral-battery-guard` to enforce `SOC_HIGH_PAUSE` with `POWER_wired_online=1` and **`0 mA`** battery current.
+- **32× bounded overlay expansion**: Automatic one-time offline `e2fsck`/`resize2fs` expanded the existing `256 MiB` overlay to **`8 GiB`** (`7.5 GiB` usable, `7.5 GiB` free) with zero data loss and zero `USERDATA` reflashing.
 
 ## Real-Silicon Bring-Up Notes (`R23 → R25`)
 

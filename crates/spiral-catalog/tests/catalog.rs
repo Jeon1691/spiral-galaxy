@@ -316,7 +316,7 @@ fn validates_real_sm_g955n_port_profile_and_matches_committed_header() {
     let profile = PortProfile::from_file(&root.join("devices/samsung/sm-g955n/port.json")).unwrap();
     assert_eq!(profile.status, PortStatus::HardwareVerified);
     profile.validate_against_catalog(&catalog).unwrap();
-    assert_eq!(profile.write_window_sectors(), (12053504, 12577792));
+    assert_eq!(profile.write_window_sectors(), (12053504, 28830720));
 
     let committed_header = std::fs::read_to_string(
         root.join("devices/samsung/sm-g955n/kernel/patches/spiral-write-window.h"),

@@ -4,6 +4,19 @@ All notable changes to **SpiralGalaxy** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+- **Full Debian 12 Server Runtime (`runtime/initramfs-common/`, `verifiers/spiral-powerctl.c`)**:
+  - `spiral-debian-server` + `spiral-udhcpc.script`: DHCPv4/DNS alongside static IPv6 link-local, `cgroup2` + `/dev/pts` + isolated `/run` `tmpfs` mounts, HTTP `Date:` UTC clock sync for HTTPS `apt`, key-only Debian OpenSSH (`:2223`), fault-isolated `/etc/spiral/autostart.d/*` boot runner, and `spiral-service` CLI.
+  - `verifiers/spiral-powerctl.c`: Minimal static `reboot`/`poweroff` utility flushing filesystems before `reboot(2)` for fail-closed initramfs deployments.
+  - `spiral-try-persistent-overlay`: Seamless one-time offline `e2fsck -f -p` + `resize2fs` auto-expansion when `port.json`'s bounded `writable_length_bytes` grows above the existing ext4 size (preserving all existing overlay data and read-only sealed baseline).
+  - `spiral-health`: Added read-only `server`, `ipv4`, `battery-guard`, `overlay-size`, `services`, `server-log` commands and `charging_enabled` power telemetry.
+- **Samsung Galaxy S8+ (`SM-G955N`) `R27` Full Server Qualification ([`docs/G955N-R27-SERVER-QUALIFICATION-20261225.md`](docs/G955N-R27-SERVER-QUALIFICATION-20261225.md))**:
+  - [`sm-g955n-r27-server.fragment`](devices/samsung/sm-g955n/kernel/configs/sm-g955n-r27-server.fragment): Enables `syscon-reboot`/`syscon-poweroff`/`syscon-reboot-mode`, `cgroups v2`, Linux namespaces, `Seccomp`, `nftables`, `WireGuard`, `TUN`, `bridge`/`veth`, `BPF`, and `FUSE`.
+  - [`g955n-max77865-input.c`](devices/samsung/sm-g955n/kernel/patches/g955n-max77865-input.c): Safe mutex-protected `/sys/class/power_supply/max77865-wired/charging_enabled` control (`0x15 ↔ 0x14`, preserving `BUCK` + `WDTEN` for `0 mA` USB buck passthrough) and shutdown charge-restore, with expanded host C unit tests.
+  - Expanded `SM-G955N` bounded writable window from `256 MiB` to **`8 GiB`** (`[1 GiB, 9 GiB)`), verified in QEMU and on physical `SM-G955N` across `BOOT_COUNT 7 → 11` (including autonomous remote SSH `/sbin/reboot`, zero-touch `nginx` HTTP 200 autostart, and 20 `apt`-installed Debian 12 server packages).
+
 ## [0.1.0] - 2026-12-25
 
 First public open-source release of **SpiralGalaxy**, demonstrating a vendor- and SoC-agnostic fail-closed native Debian 12 ARM64 micro-server platform verified across **three distinct mobile SoC vendors** (Samsung Exynos, Qualcomm Snapdragon, and Google Tensor).

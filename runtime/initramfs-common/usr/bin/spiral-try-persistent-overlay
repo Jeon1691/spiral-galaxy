@@ -11,12 +11,30 @@ state="$priv/persist-state"
 overlay="$priv/persist-root"
 plan="$lo/etc/spiral/persistence.plan"
 [ -s "$priv/storage-ready" ] && [ -f "$plan" ] && [ ! -L "$plan" ] || exit 90
-expected="SPIRAL_G955N_STATE_V1 OFFSET=${SPIRAL_STATE_OFFSET} LENGTH=${SPIRAL_STATE_LENGTH} UUID=${SPIRAL_STATE_UUID}"
-expected_generic="SPIRAL_STATE_V1 MODEL=${SPIRAL_DEVICE_MODEL} OFFSET=${SPIRAL_STATE_OFFSET} LENGTH=${SPIRAL_STATE_LENGTH} UUID=${SPIRAL_STATE_UUID}"
+
+# Verify sealed persistence.plan matches expected offset & UUID, allowing in-place
+# expansion when port.json increases SPIRAL_STATE_LENGTH above the original plan length.
 actual_plan=$(busybox head -c 180 "$plan")
-[ "$actual_plan" = "$expected" ] || [ "$actual_plan" = "$expected_generic" ] || exit 91
+plan_ok=0
+case "$actual_plan" in
+  "SPIRAL_G955N_STATE_V1 OFFSET=${SPIRAL_STATE_OFFSET} LENGTH="*" UUID=${SPIRAL_STATE_UUID}"|\
+  "SPIRAL_STATE_V1 MODEL=${SPIRAL_DEVICE_MODEL} OFFSET=${SPIRAL_STATE_OFFSET} LENGTH="*" UUID=${SPIRAL_STATE_UUID}")
+    plan_len=$(printf '%s\n' "$actual_plan" | busybox sed -n 's/.*LENGTH=\([0-9]*\) .*/\1/p')
+    case "$plan_len" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "$plan_len" -gt 0 ] && [ "$plan_len" -le "$SPIRAL_STATE_LENGTH" ]; then
+          plan_ok=1
+        fi
+        ;;
+    esac
+    ;;
+esac
+[ "$plan_ok" = 1 ] || exit 91
+
 expected_audit="USERDATA_AUDIT_OK DEVICE=${SPIRAL_PART_DEV_NAME} START_512B=${SPIRAL_PART_START_512B} SIZE_512B=${SPIRAL_PART_SIZE_512B} UFS_READ_ONLY NO_MOUNT"
 [ "$(/usr/bin/spiral-userdata-audit)" = "$expected_audit" ] || exit 92
+
 loop=
 state_mounted=0
 overlay_mounted=0
@@ -33,6 +51,7 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+
 busybox mkdir -m 0700 "$state" "$overlay" || exit 93
 loop=$(losetup --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV") || exit 94
 [ "$(busybox cat "/sys/class/block/${loop##*/}/size")" = "$SPIRAL_STATE_SECTORS_512B" ] || exit 94
@@ -46,14 +65,47 @@ busybox umount "$state" || exit 95
 state_mounted=0
 losetup -d "$loop" || exit 95
 loop=
+
 /usr/bin/spiral-data-toggle enable "$SPIRAL_PART_DEV" || exit 96
 enabled=1
 loop=$(losetup --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV") || exit 97
 [ "$(busybox cat "/sys/class/block/${loop##*/}/size")" = "$SPIRAL_STATE_SECTORS_512B" ] || exit 97
+
+# Seamless one-time offline ext4 expansion if the bounded write window grew above the existing ext4 size
+target_blocks_4k=$((SPIRAL_STATE_LENGTH / 4096))
+target_mib=$((SPIRAL_STATE_LENGTH / 1048576))
+ld="$lo/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
+libpath="$lo/lib/aarch64-linux-gnu:$lo/usr/lib/aarch64-linux-gnu"
+size_diag="OVERLAY_SIZE_CHECK_SKIPPED"
+if [ -x "$ld" ] && [ -x "$lo/sbin/dumpe2fs" ] && [ -x "$lo/sbin/e2fsck" ] && [ -x "$lo/sbin/resize2fs" ]; then
+    cur_blocks=$("$ld" --library-path "$libpath" "$lo/sbin/dumpe2fs" -h "$loop" 2>/dev/null | busybox awk '/^Block count:/ {print $3; exit}') || cur_blocks=
+    case "$cur_blocks" in
+        ''|*[!0-9]*)
+            size_diag="OVERLAY_SIZE_UNPARSEABLE"
+            ;;
+        *)
+            if [ "$cur_blocks" -gt 0 ] && [ "$cur_blocks" -lt "$target_blocks_4k" ]; then
+                printf '[options]\nbroken_system_clock = true\n' > "$priv/e2fsck.conf"
+                fsck_rc=0
+                E2FSPROGS_CONFIG="$priv/e2fsck.conf" "$ld" --library-path "$libpath" "$lo/sbin/e2fsck" -f -p "$loop" >/dev/null 2>&1 || fsck_rc=$?
+                [ "$fsck_rc" -le 1 ] || exit 97
+                E2FSPROGS_CONFIG="$priv/e2fsck.conf" "$ld" --library-path "$libpath" "$lo/sbin/resize2fs" "$loop" >/dev/null 2>&1 || exit 97
+                busybox rm -f "$priv/e2fsck.conf"
+                new_blocks=$("$ld" --library-path "$libpath" "$lo/sbin/dumpe2fs" -h "$loop" 2>/dev/null | busybox awk '/^Block count:/ {print $3; exit}') || new_blocks=0
+                [ "$new_blocks" = "$target_blocks_4k" ] || exit 97
+                size_diag="OVERLAY_EXPANDED ${cur_blocks}->${new_blocks} (${target_mib} MiB)"
+            else
+                size_diag="OVERLAY_SIZE ${cur_blocks}x4K (${target_mib} MiB)"
+            fi
+            ;;
+    esac
+fi
+
 mount -t ext4 -o rw,nosuid,nodev "$loop" "$state" || exit 97
 state_mounted=1
 mount -t overlay -o "lowerdir=$lo,upperdir=$state/upper,workdir=$state/work,index=off,redirect_dir=off,nodev,nosuid" overlay "$overlay" || exit 98
 overlay_mounted=1
+
 cnt=0
 if [ -e "$state/boot-counter" ]; then
     [ -f "$state/boot-counter" ] && [ ! -L "$state/boot-counter" ] || exit 99
@@ -65,10 +117,12 @@ cnt=$((cnt + 1))
 printf '%s\n' "$cnt" > "$state/boot-counter.tmp"
 busybox mv -f "$state/boot-counter.tmp" "$state/boot-counter"
 busybox sync
+
 fix_sha=UNAVAILABLE
 if [ -f "$overlay/etc/spiral/persistence-fixture" ] && [ ! -L "$overlay/etc/spiral/persistence-fixture" ]; then
     fix_sha=$(busybox sha256sum "$overlay/etc/spiral/persistence-fixture" | busybox awk '{print $1}')
 fi
+
 busybox ip link set lo up || exit 99
 /usr/bin/spiral-loopback-profile "$overlay" >/dev/null 2>&1 &
 http_pid=$!
@@ -86,7 +140,8 @@ busybox awk '/^Uid:/ && $2==10001 && $3==10001 && $4==10001 && $5==10001 {ok=1} 
 printf '%s\n' "$http_pid" > "$priv/overlay-http.pid"
 printf '%s\n' "$cnt" > /run/spiral-diag/boot-count
 printf '%s\n' "$fix_sha" > /run/spiral-diag/fixture-sha256
+printf '%s\n' "$size_diag" > /run/spiral-diag/overlay-size
 printf '%s\n' DISK_OVERLAY > /run/spiral-diag/boot-mode
-busybox chmod 644 /run/spiral-diag/boot-count /run/spiral-diag/fixture-sha256 /run/spiral-diag/boot-mode
+busybox chmod 644 /run/spiral-diag/boot-count /run/spiral-diag/fixture-sha256 /run/spiral-diag/overlay-size /run/spiral-diag/boot-mode
 printf '%s\n' ROOTFS_READY_DISK_OVERLAY > "$priv/persistence-ready"
 done=1

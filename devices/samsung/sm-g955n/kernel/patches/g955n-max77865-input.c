@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Report MAX77865 input presence/status and maintain hardware WDT keepalive. */
+/* Report MAX77865 input presence/status, maintain WDT keepalive, and expose safe charge-pause control. */
 #include <linux/bitops.h>
 #include <linux/device.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/power_supply.h>
 #include <linux/slab.h>
@@ -16,6 +17,8 @@
 #define MAX77865_DETAILS_01	0xb4
 #define MAX77865_CHG_DETAILS	GENMASK(3, 0)
 #define MAX77865_CNFG_00	0xb7
+#define MAX77865_MODE_CHG	BIT(0)
+#define MAX77865_MODE_BUCK	BIT(2)
 #define MAX77865_WDTEN		BIT(4)
 #define MAX77865_CNFG_06	0xbd
 #define MAX77865_WDTCLR		BIT(0)
@@ -26,6 +29,7 @@ struct g955n_charger_inputs {
 	struct power_supply *wired;
 	struct power_supply *wireless;
 	struct delayed_work poll;
+	struct mutex lock;
 	int online;
 	int status;
 	int details01;
@@ -144,6 +148,97 @@ static void max77865_kick_wdt_if_enabled(struct g955n_charger_inputs *inputs,
 		WRITE_ONCE(inputs->wdt_kicks, READ_ONCE(inputs->wdt_kicks) + 1);
 }
 
+/*
+ * Safely toggle battery charging (CHG bit in CNFG_00) while ALWAYS keeping
+ * the BUCK converter bit (BIT(2)) enabled so external USB power continues
+ * supplying the system rail directly without battery drain or brownout
+ * (e.g. 0x15 <-> 0x14).
+ */
+static int max77865_set_charging_enabled(struct g955n_charger_inputs *inputs,
+					 bool enable)
+{
+	int cnfg00, new_val, ret, status;
+
+	mutex_lock(&inputs->lock);
+	cnfg00 = i2c_smbus_read_byte_data(inputs->client, MAX77865_CNFG_00);
+	if (cnfg00 < 0) {
+		mutex_unlock(&inputs->lock);
+		return cnfg00;
+	}
+
+	if (enable)
+		new_val = (cnfg00 | MAX77865_MODE_BUCK | MAX77865_MODE_CHG) & 0xff;
+	else
+		new_val = ((cnfg00 & ~MAX77865_MODE_CHG) | MAX77865_MODE_BUCK) & 0xff;
+
+	ret = i2c_smbus_write_byte_data(inputs->client, MAX77865_CNFG_00, (u8)new_val);
+	if (ret == 0) {
+		cnfg00 = i2c_smbus_read_byte_data(inputs->client, MAX77865_CNFG_00);
+		if (cnfg00 >= 0)
+			WRITE_ONCE(inputs->cnfg00, cnfg00);
+		status = max77865_read_charge_status(inputs);
+		WRITE_ONCE(inputs->status, status);
+	}
+	mutex_unlock(&inputs->lock);
+
+	if (ret == 0) {
+		if (inputs->wired)
+			power_supply_changed(inputs->wired);
+		if (inputs->wireless)
+			power_supply_changed(inputs->wireless);
+	}
+	return ret;
+}
+
+static ssize_t psy_charging_enabled_show(struct device *dev,
+					 struct device_attribute *attr, char *buf)
+{
+	struct g955n_charger_inputs *inputs = power_supply_get_drvdata(to_power_supply(dev));
+	int val;
+
+	mutex_lock(&inputs->lock);
+	val = i2c_smbus_read_byte_data(inputs->client, MAX77865_CNFG_00);
+	if (val >= 0)
+		WRITE_ONCE(inputs->cnfg00, val);
+	mutex_unlock(&inputs->lock);
+
+	if (val < 0)
+		return val;
+	return sysfs_emit(buf, "%d\n", !!(val & MAX77865_MODE_CHG));
+}
+
+static ssize_t psy_charging_enabled_store(struct device *dev,
+					  struct device_attribute *attr,
+					  const char *buf, size_t count)
+{
+	struct g955n_charger_inputs *inputs = power_supply_get_drvdata(to_power_supply(dev));
+	bool enable;
+	int ret;
+
+	ret = kstrtobool(buf, &enable);
+	if (ret)
+		return ret;
+	ret = max77865_set_charging_enabled(inputs, enable);
+	return ret ? ret : count;
+}
+
+static struct device_attribute dev_attr_psy_charging_enabled =
+	__ATTR(charging_enabled, 0644, psy_charging_enabled_show, psy_charging_enabled_store);
+
+static struct attribute *max77865_wired_psy_attrs[] = {
+	&dev_attr_psy_charging_enabled.attr,
+	NULL,
+};
+
+static const struct attribute_group max77865_wired_psy_group = {
+	.attrs = max77865_wired_psy_attrs,
+};
+
+static const struct attribute_group *max77865_wired_psy_groups[] = {
+	&max77865_wired_psy_group,
+	NULL,
+};
+
 static ssize_t chg_details_raw_show(struct device *dev,
 				    struct device_attribute *attr, char *buf)
 {
@@ -191,12 +286,14 @@ static void max77865_poll_inputs(struct work_struct *work)
 {
 	struct g955n_charger_inputs *inputs =
 		container_of(to_delayed_work(work), struct g955n_charger_inputs, poll);
-	int value = max77865_read_inputs(inputs->client);
-	int old = READ_ONCE(inputs->online);
-	int status;
+	int value, old, status;
 
+	mutex_lock(&inputs->lock);
+	value = max77865_read_inputs(inputs->client);
+	old = READ_ONCE(inputs->online);
 	max77865_kick_wdt_if_enabled(inputs, value);
 	status = max77865_read_charge_status(inputs);
+	mutex_unlock(&inputs->lock);
 
 	if (old != value || READ_ONCE(inputs->status) != status) {
 		WRITE_ONCE(inputs->online, value);
@@ -215,9 +312,25 @@ static void max77865_stop_input_poll(void *data)
 	cancel_delayed_work_sync(&inputs->poll);
 }
 
+static void max77865_charger_shutdown(struct i2c_client *client)
+{
+	struct g955n_charger_inputs *inputs = i2c_get_clientdata(client);
+
+	if (!inputs)
+		return;
+	cancel_delayed_work_sync(&inputs->poll);
+	/* Restore normal charging on shutdown so offline charging works normally. */
+	max77865_set_charging_enabled(inputs, true);
+}
+
 static int max77865_charger_probe(struct i2c_client *client)
 {
-	struct power_supply_config config = {
+	struct power_supply_config wired_config = {
+		.supplied_to = max77865_supplied_to,
+		.num_supplicants = ARRAY_SIZE(max77865_supplied_to),
+		.attr_grp = max77865_wired_psy_groups,
+	};
+	struct power_supply_config wireless_config = {
 		.supplied_to = max77865_supplied_to,
 		.num_supplicants = ARRAY_SIZE(max77865_supplied_to),
 	};
@@ -233,6 +346,7 @@ static int max77865_charger_probe(struct i2c_client *client)
 	if (!inputs)
 		return -ENOMEM;
 
+	mutex_init(&inputs->lock);
 	inputs->client = client;
 	inputs->details01 = -ENODATA;
 	inputs->cnfg00 = -ENODATA;
@@ -243,15 +357,16 @@ static int max77865_charger_probe(struct i2c_client *client)
 	max77865_kick_wdt_if_enabled(inputs, inputs->online);
 	inputs->status = max77865_read_charge_status(inputs);
 	i2c_set_clientdata(client, inputs);
-	config.drv_data = inputs;
+	wired_config.drv_data = inputs;
+	wireless_config.drv_data = inputs;
 
 	inputs->wired = devm_power_supply_register(&client->dev, &max77865_wired_desc,
-						   &config);
+						   &wired_config);
 	if (IS_ERR(inputs->wired))
 		return PTR_ERR(inputs->wired);
 
 	inputs->wireless = devm_power_supply_register(&client->dev, &max77865_wireless_desc,
-						      &config);
+						      &wireless_config);
 	if (IS_ERR(inputs->wireless))
 		return PTR_ERR(inputs->wireless);
 
@@ -286,9 +401,10 @@ static struct i2c_driver max77865_input_driver = {
 		.of_match_table = max77865_input_of_match,
 	},
 	.probe = max77865_charger_probe,
+	.shutdown = max77865_charger_shutdown,
 	.id_table = max77865_input_ids,
 };
 module_i2c_driver(max77865_input_driver);
 
-MODULE_DESCRIPTION("SM-G955N MAX77865 charger telemetry and WDT keepalive");
+MODULE_DESCRIPTION("SM-G955N MAX77865 charger telemetry, WDT keepalive, and charge-pause control");
 MODULE_LICENSE("GPL");
