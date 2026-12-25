@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Reproducible Debian 12 ARM64 container image for Open5GS 5G Standalone Core (5GC)
+# targeted at SpiralGalaxy phones (SM-G991N / SM-G955N / SM-G988N / PIXEL-10)
+# running native kernel SCTP (CONFIG_IP_SCTP=y) + TUN (ogstun) + nftables NAT.
+FROM debian:bookworm-slim AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+ARG OPEN5GS_TAG=v2.7.2
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bison \
+    build-essential \
+    ca-certificates \
+    cmake \
+    flex \
+    git \
+    libbson-dev \
+    libcurl4-openssl-dev \
+    libgcrypt20-dev \
+    libgnutls28-dev \
+    libidn11-dev \
+    libmicrohttpd-dev \
+    libmongoc-dev \
+    libnghttp2-dev \
+    libsctp-dev \
+    libssl-dev \
+    libtalloc-dev \
+    libtins-dev \
+    libyaml-dev \
+    meson \
+    ninja-build \
+    pkg-config \
+    python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+RUN git clone --depth 1 --branch "${OPEN5GS_TAG}" https://github.com/open5gs/open5gs.git /src/open5gs \
+    && cd /src/open5gs \
+    && meson setup build --prefix=/opt/open5gs \
+    && ninja -C build \
+    && ninja -C build install
+
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    iproute2 \
+    libbson-1.0-0 \
+    libcurl4 \
+    libgcrypt20 \
+    libgnutls30 \
+    libidn12 \
+    libmicrohttpd12 \
+    libmongoc-1.0-0 \
+    libnghttp2-14 \
+    libsctp1 \
+    libssl3 \
+    libtalloc2 \
+    libtins4.0 \
+    libyaml-0-2 \
+    lksctp-tools \
+    nftables \
+    tcpdump \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --shell /bin/bash open5gs \
+    && mkdir -p /etc/open5gs /var/log/open5gs \
+    && chown -R open5gs:open5gs /etc/open5gs /var/log/open5gs
+
+COPY --from=builder /opt/open5gs /opt/open5gs
+ENV PATH="/opt/open5gs/bin:${PATH}"
+
+USER open5gs
+WORKDIR /etc/open5gs
+CMD ["/bin/bash"]

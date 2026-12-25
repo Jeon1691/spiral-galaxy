@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Reproducible Debian 12 ARM64/x86_64 container image for srsRAN Project 5G SA gNB
+# with Ettus UHD (USRP B200/B210), ZeroMQ RF loopback, and SCTP N2 transport.
+FROM debian:bookworm-slim AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+ARG SRSRAN_TAG=release_24_10_1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    cmake \
+    git \
+    libfftw3-dev \
+    libgtest-dev \
+    libmbedtls-dev \
+    libsctp-dev \
+    libuhd-dev \
+    libyaml-cpp-dev \
+    libzmq3-dev \
+    make \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+RUN git clone --depth 1 --branch "${SRSRAN_TAG}" https://github.com/srsran/srsRAN_Project.git /src/srsran \
+    && cmake -S /src/srsran -B /src/srsran/build \
+        -DENABLE_EXPORT=ON \
+        -DENABLE_ZEROMQ=ON \
+        -DENABLE_UHD=ON \
+        -DBUILD_TESTS=OFF \
+        -DCMAKE_INSTALL_PREFIX=/opt/srsran \
+    && cmake --build /src/srsran/build -j"$(nproc)" --target gnb \
+    && install -D -m 0755 /src/srsran/build/apps/gnb/gnb /opt/srsran/bin/gnb
+
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    libfftw3-single3 \
+    libmbedcrypto7 \
+    libsctp1 \
+    libuhd4.3.0 \
+    libyaml-cpp0.7 \
+    libzmq5 \
+    lksctp-tools \
+    soapysdr-tools \
+    tcpdump \
+    tshark \
+    uhd-host \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --shell /bin/bash ranlab \
+    && mkdir -p /etc/srsran /var/log/srsran \
+    && chown -R ranlab:ranlab /etc/srsran /var/log/srsran
+
+COPY --from=builder /opt/srsran /opt/srsran
+ENV PATH="/opt/srsran/bin:${PATH}"
+
+USER ranlab
+WORKDIR /etc/srsran
+CMD ["/opt/srsran/bin/gnb", "-c", "/etc/srsran/gnb.yaml"]

@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "lab_name": "spiral-5g-sa-lab",
+  "rf_safety_ack": "SHIELDED_RF_CHAMBER_OR_COAX_ATTENUATED_ONLY",
+  "plmn": {
+    "mcc": "001",
+    "mnc": "01",
+    "tac": 7,
+    "sst": 1,
+    "dnn": "internet"
+  },
+  "core": {
+    "host_model": "SM-G991N",
+    "amf_ngap_ip": "10.77.0.2",
+    "amf_ngap_port": 38412,
+    "upf_gtpu_ip": "10.77.0.2",
+    "upf_gtpu_port": 2152,
+    "ue_subnet_cidr": "10.45.0.0/16",
+    "ue_gateway_ip": "10.45.0.1",
+    "ue_dns_ip": "1.1.1.1",
+    "wan_iface": "wlan0",
+    "sbi_bind_ip": "127.0.0.10"
+  },
+  "gnb": {
+    "bind_ip": "10.77.0.3",
+    "gnb_id": 411,
+    "pci": 1,
+    "band": 78,
+    "dl_arfcn": 632628,
+    "common_scs_khz": 30,
+    "bandwidth_mhz": 20,
+    "sdr_driver": "uhd",
+    "sdr_device_args": "type=b200,num_recv_frames=64,num_send_frames=64",
+    "sdr_clock": "internal",
+    "tx_gain_db": 50,
+    "rx_gain_db": 40
+  },
+  "subscribers": [
+    {
+      "name": "test-handset-01",
+      "imsi": "001010000000001",
+      "k": "465B5CE8B199B49FAA5F0A2EE238A6BC",
+      "opc": "E8ED289DEBA952E4283B54E88E6183CA",
+      "amf": "8000",
+      "sqn": "000000000022"
+    }
+  ]
+}

@@ -17,8 +17,6 @@ def allowed_cli_roots() -> tuple[str, ...]:
         _REPO_ROOT,
         tempfile.gettempdir(),
     ]
-    if os.path.isdir("/tmp"):
-        candidates.append("/tmp")
     home = os.path.expanduser("~")
     if home and home != os.sep:
         candidates.append(home)

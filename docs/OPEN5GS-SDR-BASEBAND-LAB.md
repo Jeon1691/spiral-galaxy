@@ -1,0 +1,87 @@
+# SpiralGalaxy Open5GS 5G Core, SDR gNB & Phone Baseband Test Lab Guide
+
+This guide documents how to run a self-contained **5G Standalone (SA) private test network** across SpiralGalaxy ARM64 devices (**Galaxy S21 `SM-G991N`** / **Galaxy S8+ `SM-G955N`** / **Galaxy S20 Ultra `SM-G988N`**) with native kernel **SCTP**, **Open5GS 5GC**, **srsRAN Project SDR gNB**, and **phone baseband observability**.
+
+> **Mandatory RF & Legal Preconditions**
+> - Operate RF transmitters **only** inside a closed RF Faraday chamber or over cabled RF coax with **30–60 dB inline attenuation** (plus DC blocks on SDR ports).
+> - Use **ITU-T test PLMNs (`001-01` or `999-xx`)** and **programmable test USIMs** (`sysmoISIM-SJA2` / `sysmoISIM-SJA5`). `tools/gen_5g_lab.py` refuses commercial MCCs by default unless `--allow-custom-plmn` is explicitly passed.
+> - Keep testing strictly scoped to devices you own and authorize.
+
+---
+
+## 1. Kernel Requirements: Native SCTP, GTP-U, TUN & USB SDR
+
+3GPP 5G SA control-plane signaling between a gNB and the Open5GS AMF uses **NGAP over SCTP (IP protocol `132`, port `38412`)**, while the user plane carries **GTP-U (UDP port `2152`)** into the UPF's `ogstun` TUN interface.
+
+SpiralGalaxy now enables native kernel SCTP + GTP-U across its mainline server fragments (`SM-G991N` `r3`, `SM-G955N`, `SM-G988N`, `ARM64-VIRT`) and provides the standalone [`profiles/ran-5g/kernel-5g-sctp-sdr.fragment`](../profiles/ran-5g/kernel-5g-sctp-sdr.fragment):
+
+| Kernel Symbol | Purpose |
+|---|---|
+| `CONFIG_IP_SCTP=y` | Native Linux SCTP transport for 3GPP N2 NGAP (`:38412`), S1AP, and XnAP |
+| `CONFIG_INET_SCTP_DIAG=y` | `ss -S` / socket diagnostics for active gNB ↔ AMF SCTP associations |
+| `CONFIG_SCTP_DEFAULT_COOKIE_HMAC_SHA256=y` | SHA-256 SCTP INIT-ACK cookie authentication |
+| `CONFIG_NF_CT_PROTO_SCTP=y` | Netfilter / `nftables` stateful tracking for SCTP associations |
+| `CONFIG_TUN=y` & `CONFIG_GTP=y` | Open5GS UPF `ogstun` virtual interface and kernel GTP-U support |
+| `CONFIG_IP_ADVANCED_ROUTER=y`, `CONFIG_IP_MULTIPLE_TABLES=y`, `CONFIG_NFT_MASQ=y` | Policy routing and `nftables` NAT for UE `10.45.0.0/16` data sessions |
+| `CONFIG_USB_XHCI_HCD=y`, `CONFIG_USB_ACM=y`, `CONFIG_USB_NET_CDC_NCM=y`, `CONFIG_USB_NET_QMI_WWAN=y` | Optional USB3/USB2 SDR & baseband diag host drivers on USB-host-capable nodes |
+
+Verify live kernel readiness on any SpiralGalaxy node using the generated `verify-sctp-kernel.sh` (or `checksctp` from `lksctp-tools`):
+
+```sh
+checksctp
+ls -l /dev/net/tun /proc/net/sctp/assocs
+```
+
+---
+
+## 2. Recommended Split-Plane Topology (Zero-Risk Recovery)
+
+| Role | Host | Notes |
+|---|---|---|
+| **Open5GS 5GC + MongoDB + `ogstun` NAT + Prometheus** | **Galaxy S21 (`SM-G991N`, `r3` SCTP kernel)** (`10.77.0.2/24` over `wg0`) | Exynos 2100 8-core (`4.39 GB/s` SHA-256), `5.86 GiB` RAM, `1.4 GB/s` UFS 3.1, keeps USB gadget recovery intact (`dr_mode="peripheral"`) |
+| **Monitoring / Secondary Gateway / Failover** | **Galaxy S8+ (`SM-G955N`, `r31`)** (`10.77.0.1/24` over `wg0`) | Scrapes Open5GS AMF `:9090` + node metrics over `wg0` |
+| **SDR-Attached gNB (`srsRAN Project`)** | **Linux USB 3.0 Host + USRP B210 / BladeRF 2.0 / LimeSDR** (`10.77.0.3/24`) | Connects to S21 AMF (`10.77.0.2:38412` SCTP) and UPF (`10.77.0.2:2152` GTP-U) over LAN or WireGuard `wg0` |
+| **Phone Baseband DUT** | **Target Test Handset with `001-01` Test USIM inside RF Shield Box** | Connected over cabled coax + 30–60 dB attenuators to SDR TX/RX ports (or short-range inside closed Faraday cage) |
+
+---
+
+## 3. Step-by-Step Bring-Up
+
+### Step A — Generate Lab Configs
+```bash
+python3 tools/gen_5g_lab.py \
+  --spec profiles/ran-5g/topology.example.json \
+  --out ./ran-5g-bundle
+```
+
+### Step B — Zero-RF End-to-End Sanity Check (ZeroMQ Loopback)
+Before enabling any SDR RF output, validate the full **SCTP NGAP Setup → 5G-AKA Registration → PDU Session Establishment → `ogstun` ICMP/HTTP** path using `gnb-zmq.yaml` + `ue-zmq.conf` over TCP ZeroMQ:
+1. Start Open5GS 5GC on the SpiralGalaxy phone (`run-open5gs-podman.sh`) and provision subscriber `001010000000001` (`provision-test-ue.sh`).
+2. Start `gnb -c gnb/gnb-zmq.yaml` and confirm `NG Setup Response` in `amf.log` (`ss -S` shows `ESTAB` on port `38412`).
+3. Start `srsue ue/ue-zmq.conf` and verify `10.45.0.x` IP assignment + `ping` through `ogstun`.
+
+### Step C — Attach Physical SDR (`USRP B210` / `BladeRF` / `LimeSDR`)
+1. Confirm USB 3.0 enumeration: `uhd_find_devices` (USRP) or `SoapySDRUtil --find` (LimeSDR / BladeRF / PlutoSDR).
+2. Download UHD FPGA images once if using USRP: `uhd_images_downloader`.
+3. For reliable COTS phone baseband attach on 5G NR (`n78` / `n7` / `n3`), verify frequency stability (USRP B210 with internal TCXO works for short tests; an external 10 MHz GPSDO with `sdr_clock: "external"` is strongly recommended for commercial handsets).
+4. Start inside the closed RF shield box: `gnb -c gnb/gnb-sdr.yaml`.
+
+### Step D — Program Test USIM & Configure Phone Baseband DUT
+1. Write test subscriber credentials (`PLMN 001-01`, `IMSI`, `K`, `OPc`, `5G SUCI` / `UST` bits) onto a programmable `sysmoISIM-SJA2` or `sysmoISIM-SJA5` card using `pySim-prog.py` (exact command printed by `provision-test-ue.sh`).
+2. Insert the test USIM into the DUT phone, set **5G Standalone (NR-Only)** mode (e.g., `*#*#4636#*#*` → `NR only` or Samsung Band Selection), toggle Airplane Mode off/on, and manually select `001 01` (`Spiral5G`) if automatic PLMN scan does not immediately latch.
+
+---
+
+## 4. Phone Baseband Capture & Protocol Analysis
+
+Run `baseband/capture-baseband-test.sh` during attach/paging/handover/PDU-session tests to record synchronized artifacts:
+1. **Network-Side Signaling (`5g-core-ngap-gtpu.pcap` + `gnb_ngap.pcap` + `gnb_mac.pcap` + `gnb_rlc.pcap`)**:
+   - Inspect in Wireshark / `tshark` with filters: `ngap`, `nas-5gs`, `nr-rrc`, `mac-nr`, `gtp`.
+   - `capture-baseband-test.sh` automatically exports a TSV timeline (`5g-signaling-summary.tsv`) of every NGAP/NAS-5GS/GTP message.
+2. **Handset Radio Framework Telemetry (Read-Only ADB)**:
+   - `adb logcat -b radio` (`RIL` / `NR_SA` registration state, RRC release causes, NAS reject cause codes)
+   - `adb shell dumpsys telephony.registry` (cell identity, PCI, ARFCN, RSRP/RSRQ/SINR, PDU session IP)
+3. **Modem Diagnostic Interfaces (Lab Research Reference)**:
+   - **Samsung Exynos (Shannon baseband)**: `/dev/umts_dm0` (DM/SCAT protocol on rooted lab DUTs via open-source `scat -t sec`)
+   - **Qualcomm Snapdragon basebands**: `/dev/diag` (QCDM via open-source `scat -t qc`)
+   - Compare simultaneous modem-side OTA RRC/NAS logs against `gnb_mac.pcap` and `5g-core-ngap-gtpu.pcap` for exact end-to-end baseband state-machine correlation.

@@ -57,7 +57,7 @@ jobs:
           python3 -m py_compile \
             tools/_path_guard.py tools/fetch_upstream_patches.py tools/sboot_sparse.py tools/aosp_sparse.py \
             tools/pack_boot.py tools/pack_gki_v4.py tools/model_gate.py \
-            tools/gen_cluster_mesh.py tools/build_release.py tools/run_qemu_scaffold.py \
+            tools/gen_cluster_mesh.py tools/gen_5g_lab.py tools/build_release.py tools/run_qemu_scaffold.py \
             tools/g955n-install-observe.py runtime/initramfs-common/make-initramfs.py
 
       - name: Compile-check C verifiers against template public key

@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SpiralGalaxy 5G Standalone Core (Open5GS), SDR gNB (srsRAN Project), and
+# Phone Baseband Research Lab kernel config fragment.
+#
+# Merge on top of any SpiralGalaxy device server fragment (e.g., sm-g991n,
+# sm-g955n, sm-g988n, qemu-arm64-virt) to enable:
+#   1. Native Linux kernel SCTP (3GPP N2 NGAP port 38412, S1AP, XnAP) +
+#      SCTP socket diagnostics and Netfilter conntrack tracking.
+#   2. 5G UPF user-plane primitives (TUN ogstun, GTP-U port 2152, policy routing,
+#      nftables MASQUERADE).
+#   3. USB3/USB2 SDR & baseband-diag host drivers (USRP B200/B210, BladeRF 2.0,
+#      LimeSDR, ADALM-Pluto USB-Ethernet, GPSDO serial, AT/QCDM/QMI USB bridge).
+#
+# Safety note: For devices whose USB controller runs in gadget-only recovery mode
+# (e.g., SM-G991N default DTS dr_mode="peripheral"), merge ONLY the SCTP + UPF
+# section or host Open5GS 5GC on the phone while attaching the SDR to a USB3 host
+# connected over LAN or WireGuard wg0.
+
+# --- 1. 3GPP Control Plane Transport: Native Kernel SCTP ---
+CONFIG_IP_SCTP=y
+CONFIG_INET_SCTP_DIAG=y
+CONFIG_SCTP_DEFAULT_COOKIE_HMAC_SHA256=y
+CONFIG_NF_CT_PROTO_SCTP=y
+
+# --- 2. 5G UPF User Plane: TUN (ogstun), GTP-U, Policy Routing & NAT ---
+CONFIG_TUN=y
+CONFIG_GTP=y
+CONFIG_IP_ADVANCED_ROUTER=y
+CONFIG_IP_MULTIPLE_TABLES=y
+CONFIG_NETFILTER=y
+CONFIG_NF_TABLES=y
+CONFIG_NF_TABLES_INET=y
+CONFIG_NF_TABLES_IPV4=y
+CONFIG_NF_TABLES_IPV6=y
+CONFIG_NF_CONNTRACK=y
+CONFIG_NF_NAT=y
+CONFIG_NFT_CT=y
+CONFIG_NFT_NAT=y
+CONFIG_NFT_MASQ=y
+CONFIG_CRYPTO_USER_API=y
+CONFIG_CRYPTO_USER_API_HASH=y
+
+# --- 3. Real-Time DSP & USB SDR / Baseband Diagnostic Host Drivers ---
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_USB_SUPPORT=y
+CONFIG_USB=y
+CONFIG_USB_XHCI_HCD=y
+CONFIG_USB_XHCI_PLATFORM=y
+CONFIG_USB_ACM=y
+CONFIG_USB_SERIAL=y
+CONFIG_USB_SERIAL_FTDI_SIO=y
+CONFIG_USB_SERIAL_CP210X=y
+CONFIG_USB_SERIAL_OPTION=y
+CONFIG_USB_USBNET=y
+CONFIG_USB_NET_CDCETHER=y
+CONFIG_USB_NET_CDC_NCM=y
+CONFIG_USB_NET_RNDIS_HOST=y
+CONFIG_USB_NET_QMI_WWAN=y
