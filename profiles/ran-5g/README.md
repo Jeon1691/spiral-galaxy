@@ -28,6 +28,8 @@ flowchart LR
 | [`../../tools/gen_5g_lab.py`](../../tools/gen_5g_lab.py) | Fail-closed generator producing Open5GS 5GC YAMLs, `ogstun-setup.sh`, `provision-test-ue.sh` (with `pySim-prog` command), `gnb-sdr.yaml`, `gnb-zmq.yaml`, `ue-zmq.conf`, `verify-sctp-kernel.sh`, `capture-baseband-test.sh`, and `run-open5gs-podman.sh` |
 | [`Dockerfile.open5gs-arm64`](Dockerfile.open5gs-arm64) | Non-root Debian 12 ARM64 container build for Open5GS `v2.7.2` |
 | [`Dockerfile.srsran-gnb-arm64`](Dockerfile.srsran-gnb-arm64) | Non-root Debian 12 ARM64/x86_64 container build for `srsRAN_Project` (`UHD` + `ZeroMQ` + `SoapySDR` tools + `tshark`) |
+| [`Dockerfile.ran-zmq-uhd-arm64`](Dockerfile.ran-zmq-uhd-arm64) | Non-root Debian 12 ARM64 build for **OCUDU gNB (`dd68007`) + `srsUE` (`a5ed6e7`)** tuned for Snapdragon 865 (`cortex-a77+crypto`, `FFTW_ESTIMATE` `< 1 s` init, ZMQ + UHD plugins) |
+| [`spiral-usb-role.sh`](spiral-usb-role.sh) | Fail-safe USB-C dual-role controller (`peripheral` / `host` / `auto` / `confirm`) with Wi-Fi health guard & `--lease` dead-man's-switch watchdog for USB 3.0 SDR attachment on `SM-G988N` (`r14c-usb3-otg`) |
 
 ---
 

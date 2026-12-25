@@ -99,6 +99,106 @@ class Ran5gLabTests(unittest.TestCase):
             self.assertIn("CONFIG_IP_SCTP=y", txt, f"Missing SCTP in {frag_rel}")
             self.assertIn("CONFIG_GTP=y", txt, f"Missing GTP in {frag_rel}")
 
+    def test_g988n_usb3_dual_role_config_and_dts_reg_window(self):
+        frag = (
+            ROOT / "devices/samsung/sm-g988n/kernel/configs/sm-g988n-server.fragment"
+        ).read_text(encoding="utf-8")
+        for sym in (
+            "CONFIG_USB_DWC3_DUAL_ROLE=y",
+            "CONFIG_USB_XHCI_HCD=y",
+            "CONFIG_USB_ROLE_SWITCH=y",
+            "CONFIG_TYPEC_MAX77705=y",
+            "CONFIG_PHY_QCOM_QMP_COMBO=y",
+        ):
+            self.assertIn(sym, frag)
+
+        dts = (
+            ROOT / "devices/samsung/sm-g988n/kernel/patches/sm8250-samsung-z3q.dts"
+        ).read_text(encoding="utf-8")
+        # Regression guard: upstream sm8250.dtsi maps only 0xcd00, which faults at DWC3_LLUCTL(0) 0xd024
+        self.assertIn("reg = <0x0 0x0a600000 0x0 0xe000>;", dts)
+        self.assertIn('role-switch-default-mode = "peripheral";', dts)
+        self.assertIn("vreg_l18a_0p9", dts)
+
+        patch = (
+            ROOT / "devices/samsung/sm-g988n/kernel/patches/max77705-usbc-dualrole-pd.patch"
+        ).read_text(encoding="utf-8")
+        self.assertIn("role_policy", patch)
+        self.assertIn("USBC_REG_MAX", patch)
+
+        dockerfile = (
+            ROOT / "profiles/ran-5g/Dockerfile.ran-zmq-uhd-arm64"
+        ).read_text(encoding="utf-8")
+        self.assertIn("FFTW_ESTIMATE", dockerfile)
+        self.assertIn("USER ranlab", dockerfile)
+
+    def test_spiral_usb_role_script_fail_safe_guard_and_policy_switch(self):
+        script = ROOT / "profiles/ran-5g/spiral-usb-role.sh"
+        self.assertTrue(script.is_file())
+        syntax = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+        with tempfile.TemporaryDirectory() as td:
+            mock_usbc = Path(td) / "usbc"
+            mock_usbc.mkdir()
+            policy = mock_usbc / "role_policy"
+            status_file = mock_usbc / "usb_status"
+            pidfile = Path(td) / "guard.pid"
+            policy.write_text("peripheral\n", encoding="utf-8")
+            status_file.write_text("policy=peripheral applied_role=device\n", encoding="utf-8")
+
+            env = {
+                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                "SPIRAL_USBC_DEV": str(mock_usbc),
+                "SPIRAL_WLAN_IFACE": "wlan_nonexistent_test0",
+                "SPIRAL_USB_WATCHDOG_PID": str(pidfile),
+            }
+
+            # 1. Fail-closed: must refuse host/auto when Wi-Fi interface is down/missing
+            refused = subprocess.run(
+                ["sh", str(script), "host"], env=env, capture_output=True, text=True
+            )
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("REFUSED", refused.stderr)
+            self.assertEqual(policy.read_text(encoding="utf-8").strip(), "peripheral")
+
+            # 2. Invalid --lease argument must fail with exit code 2
+            bad_lease = subprocess.run(
+                ["sh", str(script), "host", "--lease", "abc"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad_lease.returncode, 2)
+
+            # 3. Explicit --force-no-wifi switches to host, then peripheral reverts cleanly
+            forced = subprocess.run(
+                ["sh", str(script), "host", "--force-no-wifi"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(forced.returncode, 0, forced.stderr)
+            self.assertEqual(policy.read_text(encoding="utf-8").strip(), "host")
+
+            reverted = subprocess.run(
+                ["sh", str(script), "peripheral"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(reverted.returncode, 0, reverted.stderr)
+            self.assertEqual(policy.read_text(encoding="utf-8").strip(), "peripheral")
+
+            st = subprocess.run(
+                ["sh", str(script), "status"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(st.returncode, 0, st.stderr)
+            self.assertIn("wifi_wlan_nonexistent_test0=unhealthy", st.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

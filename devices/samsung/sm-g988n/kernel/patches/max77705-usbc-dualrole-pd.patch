@@ -1,0 +1,754 @@
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /*
+- * Maxim MAX77705 USB Type-C / MUIC block
++ * Maxim MAX77705 USB Type-C / MUIC / PDIC block
+  *
+  * The block sits at its own i2c address (0x25) next to the MAX77705 PMIC and
+  * signals through the PMIC's interrupt (INTSRC bit 3). It is run by on-chip
+@@ -8,16 +8,17 @@
+  * and its data from 0x21, then 0x00 to 0x41; the reply appears from 0x51 and
+  * is announced by the APCmdResI interrupt.
+  *
+- * This driver currently does what nothing else in mainline does:
+- *  - route the USB 2.0 data lines (COMN1/COMP2) to the AP. The switch is
+- *    opened by the vendor kernel's shutdown path and stays open across a warm
+- *    reboot, so the USB peripheral is invisible to the host until the cable
+- *    is replugged;
+- *  - report the BC1.2 charger type the block detects on every attach, and
+- *    set the charger's input current limit to match it.
+- *
+- * Register and opcode layout from Samsung's downstream drivers
+- * (drivers/ccic/max77705_usbc.c, drivers/muic/max77705-muic.c).
++ * Features:
++ *  - Routes USB 2.0 data lines (COMN1/COMP2) to AP on attach (device & host).
++ *  - Tracks CC1/CC2 orientation (CC_STATUS0) and drives QMP SuperSpeed USB3
++ *    orientation switch so 5 Gbps works in both plug orientations.
++ *  - Tracks USB-C / USB-PD power & data roles (CC_STATUS0, PD_STATUS1),
++ *    registers a Linux typec_port, and drives DWC3 usb-role-switch under a
++ *    fail-safe role_policy (default: "peripheral" at boot to protect USB
++ *    recovery SSH; switchable at runtime to "auto" or "host" via sysfs).
++ *  - Negotiates charger INPUT_CURRENT_LIMIT from BC1.2, USB-C Rp (1.5A/3.0A),
++ *    and active USB-PD Source Capabilities (OPCODE_CURRENT_SRCCAP) so a
++ *    USB-C PD passthrough hub can charge while the phone runs as USB3 Host.
+  */
+ 
+ #include <linux/bitfield.h>
+@@ -29,7 +30,13 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/power_supply.h>
++#include <linux/property.h>
+ #include <linux/regmap.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++#include <linux/usb/role.h>
++#include <linux/usb/typec.h>
++#include <linux/usb/typec_mux.h>
+ #include <linux/workqueue.h>
+ 
+ #define USBC_REG_HW_REV		0x00
+@@ -53,7 +60,7 @@
+ #define USBC_REG_OPCODE		0x21
+ #define USBC_REG_OPCODE_END	0x41
+ #define USBC_REG_OPCODE_RES	0x51
+-#define USBC_REG_MAX		0x70
++#define USBC_REG_MAX		0x7f
+ 
+ #define USBC_OPCODE_DATA_LEN	32
+ 
+@@ -70,15 +77,47 @@
+ 				 UIC_INT_VBUSDET | UIC_INT_DCDTMO | \
+ 				 UIC_INT_CHGTYP)
+ 
+-/* BC_STATUS */
++/* CC_INT / CC_INT_M */
++#define CC_INT_CCPINSTAT	BIT(2)
++#define CC_INT_CCISTAT		BIT(1)
++#define CC_INT_CCSTAT		BIT(0)
++#define CC_INT_USED		(CC_INT_CCPINSTAT | CC_INT_CCISTAT | \
++				 CC_INT_CCSTAT)
++
++/* PD_INT / PD_INT_M */
++#define PD_INT_PDMSG		BIT(7)
++#define PD_INT_DATAROLE		BIT(5)
++#define PD_INT_USED		(PD_INT_PDMSG | PD_INT_DATAROLE)
++
++/* BC_STATUS (0x08) */
+ #define BC_STATUS_VBUSDET	BIT(7)
+ #define BC_STATUS_PRCHGTYP	GENMASK(5, 3)
+ #define BC_STATUS_DCDTMO	BIT(2)
+ #define BC_STATUS_CHGTYP	GENMASK(1, 0)
+ 
++/* CC_STATUS0 (0x0a) */
++#define CC_STATUS0_PIN_STAT	GENMASK(7, 6)
++#define CC_STATUS0_I_STAT	GENMASK(5, 4)
++#define CC_STATUS0_VCN_STAT	BIT(3)
++#define CC_STATUS0_CC_STAT	GENMASK(2, 0)
++
++#define CC_PIN_NONE		0
++#define CC_PIN_CC1		1
++#define CC_PIN_CC2		2
++
++#define CC_STAT_NONE		0
++#define CC_STAT_SINK		1
++#define CC_STAT_SOURCE		2
++
++/* PD_STATUS1 (0x0d) */
++#define PD_STATUS1_DATA_ROLE	BIT(7)	/* 0 = UFP (device), 1 = DFP (host) */
++#define PD_STATUS1_PSRDY	BIT(4)
++#define PD_STATUS1_FCT_ID	GENMASK(3, 0)
++
+ /* Opcodes */
+ #define OPCODE_CTRL1_R		0x05
+ #define OPCODE_CTRL1_W		0x06
++#define OPCODE_CURRENT_SRCCAP	0x30
+ 
+ /* CTRL1: COMN1SW [2:0], COMP2SW [5:3]; 1 = USB (AP), 7 = open */
+ #define CTRL1_COMN1SW		GENMASK(2, 0)
+@@ -102,15 +141,31 @@
+ #define PRCHGTYP_APPLE_12W	5
+ #define PRCHGTYP_DCP_3A		6
+ 
++enum max77705_role_policy {
++	MAX77705_POLICY_PERIPHERAL = 0,
++	MAX77705_POLICY_AUTO,
++	MAX77705_POLICY_HOST,
++};
++
+ static unsigned int sdp_ua = 500000;
+ module_param(sdp_ua, uint, 0644);
+ MODULE_PARM_DESC(sdp_ua,
+ 		 "Input current limit for a standard USB host port, in uA (default 500000)");
+ 
++static unsigned int max_ilim_ua = 2000000;
++module_param(max_ilim_ua, uint, 0644);
++MODULE_PARM_DESC(max_ilim_ua,
++		 "Maximum charger input current limit in uA for USB-C/PD (default 2000000)");
++
+ static char *charger_name = "max77705-charger";
+ module_param(charger_name, charp, 0444);
+ MODULE_PARM_DESC(charger_name, "power_supply whose input current limit to set");
+ 
++static char *default_role_policy = "peripheral";
++module_param(default_role_policy, charp, 0444);
++MODULE_PARM_DESC(default_role_policy,
++		 "Initial USB role policy at boot: peripheral (default, safe recovery), auto, or host");
++
+ static const char * const chgtyp_names[] = {
+ 	"none", "SDP", "CDP", "DCP",
+ };
+@@ -120,18 +175,44 @@
+ 	"Apple 2A", "Apple 12W", "3A DCP", "reserved",
+ };
+ 
++static const char * const policy_names[] = {
++	[MAX77705_POLICY_PERIPHERAL] = "peripheral",
++	[MAX77705_POLICY_AUTO] = "auto",
++	[MAX77705_POLICY_HOST] = "host",
++};
++
+ struct max77705_usbc {
+ 	struct device *dev;
+ 	struct regmap *regmap;
+ 	int irq;
+ 
+ 	struct mutex cmd_lock;		/* one mailbox command at a time */
++	struct mutex state_lock;	/* protects policy & cached status */
+ 	struct completion cmd_done;
+ 	struct work_struct attach_work;
+ 
+-	u8 bc_status;			/* last BC_STATUS reported */
+-	bool bc_valid;
+-	int ilim_ua;			/* last input limit applied, 0 = none */
++	struct typec_port *port;
++	struct usb_role_switch *role_sw;
++	struct typec_switch *ori_sw;
++
++	unsigned int hw_rev;
++	unsigned int fw_rev;
++	unsigned int fw_minor;
++
++	u8 bc_status;
++	u8 cc_status0;
++	u8 cc_status1;
++	u8 pd_status0;
++	u8 pd_status1;
++	bool status_valid;
++
++	int ilim_ua;
++	int pd_mv;
++	int pd_ma;
++
++	enum max77705_role_policy policy;
++	enum usb_role applied_role;
++	enum typec_orientation applied_ori;
+ };
+ 
+ static const struct regmap_config max77705_usbc_regmap_config = {
+@@ -141,6 +222,30 @@
+ 	.cache_type = REGCACHE_NONE,
+ };
+ 
++static const char *usb_role_name(enum usb_role role)
++{
++	switch (role) {
++	case USB_ROLE_HOST:
++		return "host";
++	case USB_ROLE_DEVICE:
++		return "device";
++	default:
++		return "none";
++	}
++}
++
++static const char *ori_name(enum typec_orientation ori)
++{
++	switch (ori) {
++	case TYPEC_ORIENTATION_NORMAL:
++		return "normal";
++	case TYPEC_ORIENTATION_REVERSE:
++		return "reverse";
++	default:
++		return "none";
++	}
++}
++
+ /*
+  * Run one mailbox command. @wdata/@wlen is the payload after the opcode;
+  * @rdata/@rlen receives the reply after its opcode echo byte.
+@@ -169,7 +274,6 @@
+ 
+ 	if (!wait_for_completion_timeout(&usbc->cmd_done,
+ 					 msecs_to_jiffies(USBC_CMD_TIMEOUT_MS))) {
+-		/* The command still runs; only the completion IRQ is missing. */
+ 		dev_warn(usbc->dev, "opcode 0x%02x: no APCmdRes interrupt\n",
+ 			 opcode);
+ 	}
+@@ -210,7 +314,6 @@
+ 	if ((ctrl1 & (CTRL1_COMN1SW | CTRL1_COMP2SW)) == CTRL1_USB)
+ 		return 0;
+ 
+-	/* Keep RCPS / NoBCComp, replace only the two switch fields. */
+ 	val = (ctrl1 & ~(CTRL1_COMN1SW | CTRL1_COMP2SW)) | CTRL1_USB;
+ 	ret = max77705_usbc_cmd(usbc, OPCODE_CTRL1_W, &val, 1, NULL, 0);
+ 	if (ret)
+@@ -221,11 +324,61 @@
+ 	return 0;
+ }
+ 
+-/* Input current a detected port may supply, per BC1.2 + proprietary types. */
++/* Query active USB-PD Source Capabilities (0x30) for fixed PDO voltage/current. */
++static void max77705_usbc_query_pd_srccap(struct max77705_usbc *usbc,
++					  int *out_mv, int *out_ma)
++{
++	u8 res[USBC_OPCODE_DATA_LEN];
++	unsigned int num_pdos, selected, i;
++	int best_mv = 0, best_ma = 0;
++
++	*out_mv = 0;
++	*out_ma = 0;
++
++	if (max77705_usbc_cmd(usbc, OPCODE_CURRENT_SRCCAP, NULL, 0,
++			      res, sizeof(res)))
++		return;
++
++	/* Samsung MAX77705 reply layout: [0]=header (num PDOs[5:3] + selected[2:0]), [1..28]=PDOs */
++	num_pdos = (res[0] >> 3) & 0x7;
++	selected = res[0] & 0x7;
++	if (num_pdos == 0 || num_pdos > 7)
++		return;
++
++	for (i = 0; i < num_pdos; i++) {
++		u32 pdo = (u32)res[1 + i * 4] |
++			  ((u32)res[2 + i * 4] << 8) |
++			  ((u32)res[3 + i * 4] << 16) |
++			  ((u32)res[4 + i * 4] << 24);
++		unsigned int type = (pdo >> 30) & 0x3;
++
++		if (type != 0)	/* fixed supply PDO only */
++			continue;
++
++		{
++			int mv = ((pdo >> 10) & 0x3ff) * 50;
++			int ma = (pdo & 0x3ff) * 10;
++
++			if (selected && (i + 1) == selected) {
++				best_mv = mv;
++				best_ma = ma;
++				break;
++			}
++			if (mv == 5000 && ma > best_ma) {
++				best_mv = mv;
++				best_ma = ma;
++			}
++		}
++	}
++
++	*out_mv = best_mv;
++	*out_ma = best_ma;
++}
++
+ static int max77705_usbc_port_ua(unsigned int bc)
+ {
+ 	if (!(bc & BC_STATUS_VBUSDET))
+-		return sdp_ua;	/* start the next attach conservatively */
++		return sdp_ua;
+ 
+ 	switch (FIELD_GET(BC_STATUS_CHGTYP, bc)) {
+ 	case CHGTYP_SDP:
+@@ -249,7 +402,6 @@
+ 			return 1500000;
+ 		}
+ 	default:
+-		/* detection still running, or DCD timeout: USB default */
+ 		return 500000;
+ 	}
+ }
+@@ -287,50 +439,241 @@
+ {
+ 	struct max77705_usbc *usbc =
+ 		container_of(work, struct max77705_usbc, attach_work);
+-	unsigned int bc;
+-	u8 chgtyp, prchgtyp;
++	unsigned int bc = 0, cc0 = 0, cc1 = 0, pd0 = 0, pd1 = 0;
++	u8 chgtyp, prchgtyp, cc_pin, cc_i, cc_stat;
++	bool vbus, hw_pwr_src, pd_dfp, hw_host, changed;
++	enum typec_orientation ori;
++	enum usb_role target_role;
++	enum max77705_role_policy policy;
++	int ilim_ua, cc_ua = 0, pd_mv = 0, pd_ma = 0;
+ 	int ret;
+ 
+ 	ret = regmap_read(usbc->regmap, USBC_REG_BC_STATUS, &bc);
++	if (!ret)
++		ret = regmap_read(usbc->regmap, USBC_REG_CC_STATUS0, &cc0);
++	if (!ret)
++		ret = regmap_read(usbc->regmap, USBC_REG_CC_STATUS1, &cc1);
++	if (!ret)
++		ret = regmap_read(usbc->regmap, USBC_REG_PD_STATUS0, &pd0);
++	if (!ret)
++		ret = regmap_read(usbc->regmap, USBC_REG_PD_STATUS1, &pd1);
+ 	if (ret) {
+-		dev_err(usbc->dev, "BC_STATUS read failed: %d\n", ret);
++		dev_err(usbc->dev, "status register read failed: %d\n", ret);
+ 		return;
+ 	}
+ 
++	vbus = !!(bc & BC_STATUS_VBUSDET);
+ 	chgtyp = FIELD_GET(BC_STATUS_CHGTYP, bc);
+ 	prchgtyp = FIELD_GET(BC_STATUS_PRCHGTYP, bc);
++	cc_pin = FIELD_GET(CC_STATUS0_PIN_STAT, cc0);
++	cc_i = FIELD_GET(CC_STATUS0_I_STAT, cc0);
++	cc_stat = FIELD_GET(CC_STATUS0_CC_STAT, cc0);
++	hw_pwr_src = (cc_stat == CC_STAT_SOURCE);
++	pd_dfp = !!(pd1 & PD_STATUS1_DATA_ROLE);
++	hw_host = hw_pwr_src || pd_dfp;
++
++	if (cc_pin == CC_PIN_CC1)
++		ori = TYPEC_ORIENTATION_NORMAL;
++	else if (cc_pin == CC_PIN_CC2)
++		ori = TYPEC_ORIENTATION_REVERSE;
++	else
++		ori = TYPEC_ORIENTATION_NONE;
++
++	if (vbus && !hw_pwr_src && (pd1 & PD_STATUS1_PSRDY))
++		max77705_usbc_query_pd_srccap(usbc, &pd_mv, &pd_ma);
++
++	mutex_lock(&usbc->state_lock);
++	changed = !usbc->status_valid ||
++		  usbc->bc_status != bc ||
++		  usbc->cc_status0 != cc0 ||
++		  usbc->pd_status1 != pd1;
++	usbc->bc_status = bc;
++	usbc->cc_status0 = cc0;
++	usbc->cc_status1 = cc1;
++	usbc->pd_status0 = pd0;
++	usbc->pd_status1 = pd1;
++	usbc->pd_mv = pd_mv;
++	usbc->pd_ma = pd_ma;
++	usbc->status_valid = true;
++	policy = usbc->policy;
++	mutex_unlock(&usbc->state_lock);
++
++	if (changed) {
++		dev_info(usbc->dev,
++			 "VBUS=%d %s(%s) CC0=0x%02x(pin=%u,i=%u,stat=%u) PD1=0x%02x(dfp=%d,psrdy=%d) PD=%dmV/%dmA\n",
++			 vbus, chgtyp_names[chgtyp], prchgtyp_names[prchgtyp],
++			 cc0, cc_pin, cc_i, cc_stat, pd1, pd_dfp,
++			 !!(pd1 & PD_STATUS1_PSRDY), pd_mv, pd_ma);
++	}
+ 
+-	if (!usbc->bc_valid || usbc->bc_status != bc) {
+-		if (bc & BC_STATUS_VBUSDET)
+-			dev_info(usbc->dev,
+-				 "VBUS present, charger %s (%s)%s [BC_STATUS 0x%02x]\n",
+-				 chgtyp_names[chgtyp], prchgtyp_names[prchgtyp],
+-				 (bc & BC_STATUS_DCDTMO) ? ", DCD timeout" : "",
+-				 bc);
+-		else
+-			dev_info(usbc->dev, "VBUS removed [BC_STATUS 0x%02x]\n",
+-				 bc);
+-		usbc->bc_status = bc;
+-		usbc->bc_valid = true;
+-	}
+-
+-	/*
+-	 * Close the switch on every attach of a data-capable port. Once the
+-	 * AP has written CTRL1, the firmware leaves the switch open (0x3f) on
+-	 * each new attach and expects the AP to route it, as Samsung's
+-	 * com_to_usb_ap() does.
+-	 */
+-	max77705_usbc_set_input_limit(usbc, max77705_usbc_port_ua(bc));
+-
+-	if ((bc & BC_STATUS_VBUSDET) &&
+-	    (chgtyp == CHGTYP_SDP || chgtyp == CHGTYP_CDP ||
+-	     (bc & BC_STATUS_DCDTMO))) {
++	/* Always steer SuperSpeed QMP orientation switch on CC1/CC2 */
++	if (ori != TYPEC_ORIENTATION_NONE && ori != usbc->applied_ori) {
++		dev_info(usbc->dev, "applying Type-C orientation -> %s\n", ori_name(ori));
++		if (usbc->ori_sw) {
++			ret = typec_switch_set(usbc->ori_sw, ori);
++			if (ret)
++				dev_err(usbc->dev, "orientation switch(%s) failed: %d\n",
++					ori_name(ori), ret);
++		}
++		if (usbc->port)
++			typec_set_orientation(usbc->port, ori);
++		usbc->applied_ori = ori;
++		dev_info(usbc->dev, "Type-C orientation -> %s\n", ori_name(ori));
++	}
++
++	if (usbc->port) {
++		typec_set_pwr_role(usbc->port,
++				   hw_pwr_src ? TYPEC_SOURCE : TYPEC_SINK);
++		typec_set_data_role(usbc->port,
++				    hw_host ? TYPEC_HOST : TYPEC_DEVICE);
++	}
++
++	/* Compute target DWC3 role under fail-safe role_policy */
++	switch (policy) {
++	case MAX77705_POLICY_HOST:
++		target_role = USB_ROLE_HOST;
++		break;
++	case MAX77705_POLICY_AUTO:
++		target_role = hw_host ? USB_ROLE_HOST : USB_ROLE_DEVICE;
++		break;
++	case MAX77705_POLICY_PERIPHERAL:
++	default:
++		target_role = USB_ROLE_DEVICE;
++		break;
++	}
++
++	/* Route D+/D- to AP whenever attached or in host mode */
++	if (vbus || cc_stat == CC_STAT_SINK || cc_stat == CC_STAT_SOURCE ||
++	    target_role == USB_ROLE_HOST) {
+ 		ret = max77705_usbc_switch_to_usb(usbc);
+ 		if (ret)
+-			dev_err(usbc->dev, "cannot set the USB switch: %d\n",
+-				ret);
++			dev_err(usbc->dev, "cannot set the USB switch: %d\n", ret);
+ 	}
++
++	/* Apply DWC3 USB role switch */
++	if (usbc->role_sw && target_role != usbc->applied_role) {
++		dev_info(usbc->dev, "applying USB role -> %s (policy=%s hw_host=%d)\n",
++			 usb_role_name(target_role), policy_names[policy], hw_host);
++		ret = usb_role_switch_set_role(usbc->role_sw, target_role);
++		if (ret) {
++			dev_err(usbc->dev, "usb_role_switch(%s) failed: %d\n",
++				usb_role_name(target_role), ret);
++		} else {
++			usbc->applied_role = target_role;
++			dev_info(usbc->dev,
++				 "USB role -> %s (policy=%s hw_host=%d)\n",
++				 usb_role_name(target_role),
++				 policy_names[policy], hw_host);
++		}
++	}
++
++	/* Set charger input current limit when sinking VBUS (supports PD hub charging + host!) */
++	if (vbus && !hw_pwr_src) {
++		ilim_ua = max77705_usbc_port_ua(bc);
++		if (cc_i == 3)
++			cc_ua = 3000000;
++		else if (cc_i == 2)
++			cc_ua = 1500000;
++		if (cc_ua > ilim_ua)
++			ilim_ua = cc_ua;
++		if (pd_ma * 1000 > ilim_ua)
++			ilim_ua = pd_ma * 1000;
++		if (ilim_ua > (int)max_ilim_ua)
++			ilim_ua = (int)max_ilim_ua;
++		max77705_usbc_set_input_limit(usbc, ilim_ua);
++	} else {
++		max77705_usbc_set_input_limit(usbc, sdp_ua);
++	}
++}
++
++static ssize_t role_policy_show(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	struct max77705_usbc *usbc = dev_get_drvdata(dev);
++	enum max77705_role_policy policy;
++
++	mutex_lock(&usbc->state_lock);
++	policy = usbc->policy;
++	mutex_unlock(&usbc->state_lock);
++
++	return sysfs_emit(buf, "%s\n", policy_names[policy]);
++}
++
++static ssize_t role_policy_store(struct device *dev,
++				 struct device_attribute *attr,
++				 const char *buf, size_t count)
++{
++	struct max77705_usbc *usbc = dev_get_drvdata(dev);
++	enum max77705_role_policy policy;
++
++	if (sysfs_streq(buf, "peripheral") || sysfs_streq(buf, "device"))
++		policy = MAX77705_POLICY_PERIPHERAL;
++	else if (sysfs_streq(buf, "auto"))
++		policy = MAX77705_POLICY_AUTO;
++	else if (sysfs_streq(buf, "host"))
++		policy = MAX77705_POLICY_HOST;
++	else
++		return -EINVAL;
++
++	mutex_lock(&usbc->state_lock);
++	usbc->policy = policy;
++	mutex_unlock(&usbc->state_lock);
++
++	schedule_work(&usbc->attach_work);
++	flush_work(&usbc->attach_work);
++	return count;
++}
++static DEVICE_ATTR_RW(role_policy);
++
++static ssize_t usb_status_show(struct device *dev,
++			       struct device_attribute *attr, char *buf)
++{
++	struct max77705_usbc *usbc = dev_get_drvdata(dev);
++	u8 bc, cc0, cc1, pd0, pd1;
++	int ilim_ua, pd_mv, pd_ma;
++	enum max77705_role_policy policy;
++
++	mutex_lock(&usbc->state_lock);
++	bc = usbc->bc_status;
++	cc0 = usbc->cc_status0;
++	cc1 = usbc->cc_status1;
++	pd0 = usbc->pd_status0;
++	pd1 = usbc->pd_status1;
++	ilim_ua = usbc->ilim_ua;
++	pd_mv = usbc->pd_mv;
++	pd_ma = usbc->pd_ma;
++	policy = usbc->policy;
++	mutex_unlock(&usbc->state_lock);
++
++	return sysfs_emit(buf,
++		"hw_rev=0x%02x fw=%02x.%02x\n"
++		"bc_status=0x%02x vbus=%d\n"
++		"cc_status0=0x%02x cc_status1=0x%02x cc_pin=%lu cc_i=%lu cc_stat=%lu\n"
++		"pd_status0=0x%02x pd_status1=0x%02x pd_data_role=%s pd_psrdy=%d\n"
++		"pd_mv=%d pd_ma=%d ilim_ma=%d\n"
++		"policy=%s applied_role=%s orientation=%s\n",
++		usbc->hw_rev, usbc->fw_rev, usbc->fw_minor,
++		bc, !!(bc & BC_STATUS_VBUSDET),
++		cc0, cc1,
++		(unsigned long)FIELD_GET(CC_STATUS0_PIN_STAT, cc0),
++		(unsigned long)FIELD_GET(CC_STATUS0_I_STAT, cc0),
++		(unsigned long)FIELD_GET(CC_STATUS0_CC_STAT, cc0),
++		pd0, pd1,
++		(pd1 & PD_STATUS1_DATA_ROLE) ? "host" : "device",
++		!!(pd1 & PD_STATUS1_PSRDY),
++		pd_mv, pd_ma, ilim_ua / 1000,
++		policy_names[policy],
++		usb_role_name(usbc->applied_role),
++		ori_name(usbc->applied_ori));
+ }
++static DEVICE_ATTR_RO(usb_status);
++
++static struct attribute *max77705_usbc_attrs[] = {
++	&dev_attr_role_policy.attr,
++	&dev_attr_usb_status.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(max77705_usbc);
+ 
+ static irqreturn_t max77705_usbc_irq(int irq, void *data)
+ {
+@@ -352,8 +695,10 @@
+ 	if (ints[0] & UIC_INT_APCMDRES)
+ 		complete(&usbc->cmd_done);
+ 
+-	if (ints[0] & (UIC_INT_SYSMSG | UIC_INT_VBUSDET | UIC_INT_DCDTMO |
+-		       UIC_INT_CHGTYP))
++	if ((ints[0] & (UIC_INT_SYSMSG | UIC_INT_VBUSDET | UIC_INT_DCDTMO |
++			UIC_INT_CHGTYP)) ||
++	    (ints[1] & CC_INT_USED) ||
++	    (ints[2] & PD_INT_USED))
+ 		schedule_work(&usbc->attach_work);
+ 
+ 	return IRQ_HANDLED;
+@@ -366,11 +711,23 @@
+ 	cancel_work_sync(&usbc->attach_work);
+ }
+ 
++static void max77705_usbc_cleanup_switches(void *data)
++{
++	struct max77705_usbc *usbc = data;
++
++	if (usbc->port)
++		typec_unregister_port(usbc->port);
++	if (usbc->ori_sw)
++		typec_switch_put(usbc->ori_sw);
++	if (usbc->role_sw)
++		usb_role_switch_put(usbc->role_sw);
++}
++
+ static int max77705_usbc_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
+ 	struct max77705_usbc *usbc;
+-	unsigned int hw, fw, fw_minor;
++	struct fwnode_handle *con;
+ 	u8 junk[4];
+ 	int ret;
+ 
+@@ -379,12 +736,64 @@
+ 		return -ENOMEM;
+ 
+ 	usbc->dev = dev;
++	usbc->applied_role = USB_ROLE_NONE;
++	usbc->applied_ori = TYPEC_ORIENTATION_NONE;
++
++	if (!strcmp(default_role_policy, "auto"))
++		usbc->policy = MAX77705_POLICY_AUTO;
++	else if (!strcmp(default_role_policy, "host"))
++		usbc->policy = MAX77705_POLICY_HOST;
++	else
++		usbc->policy = MAX77705_POLICY_PERIPHERAL;
++
+ 	mutex_init(&usbc->cmd_lock);
++	mutex_init(&usbc->state_lock);
+ 	init_completion(&usbc->cmd_done);
+ 	INIT_WORK(&usbc->attach_work, max77705_usbc_attach_work);
+ 	i2c_set_clientdata(client, usbc);
+ 
+-	/* Registered before the IRQ, so it runs after the IRQ is freed. */
++	/* Look up optional connector graph endpoints (supports -EPROBE_DEFER) */
++	con = device_get_named_child_node(dev, "connector");
++	if (con) {
++		struct typec_capability cap = {};
++
++		usbc->role_sw = fwnode_usb_role_switch_get(con);
++		if (IS_ERR(usbc->role_sw)) {
++			ret = PTR_ERR(usbc->role_sw);
++			usbc->role_sw = NULL;
++			fwnode_handle_put(con);
++			return dev_err_probe(dev, ret, "usb_role_switch\n");
++		}
++
++		usbc->ori_sw = fwnode_typec_switch_get(con);
++		if (IS_ERR(usbc->ori_sw)) {
++			ret = PTR_ERR(usbc->ori_sw);
++			usbc->ori_sw = NULL;
++			usb_role_switch_put(usbc->role_sw);
++			usbc->role_sw = NULL;
++			fwnode_handle_put(con);
++			return dev_err_probe(dev, ret, "typec_switch\n");
++		}
++
++		cap.type = TYPEC_PORT_DRP;
++		cap.data = TYPEC_PORT_DRD;
++		cap.revision = 0x0130;
++		cap.pd_revision = 0x0300;
++		cap.fwnode = con;
++		usbc->port = typec_register_port(dev, &cap);
++		fwnode_handle_put(con);
++		if (IS_ERR(usbc->port)) {
++			ret = PTR_ERR(usbc->port);
++			usbc->port = NULL;
++			max77705_usbc_cleanup_switches(usbc);
++			return dev_err_probe(dev, ret, "typec_register_port\n");
++		}
++
++		ret = devm_add_action_or_reset(dev, max77705_usbc_cleanup_switches, usbc);
++		if (ret)
++			return ret;
++	}
++
+ 	ret = devm_add_action(dev, max77705_usbc_cancel_work, usbc);
+ 	if (ret)
+ 		return ret;
+@@ -393,15 +802,17 @@
+ 	if (IS_ERR(usbc->regmap))
+ 		return dev_err_probe(dev, PTR_ERR(usbc->regmap), "regmap\n");
+ 
+-	ret = regmap_read(usbc->regmap, USBC_REG_HW_REV, &hw);
++	ret = regmap_read(usbc->regmap, USBC_REG_HW_REV, &usbc->hw_rev);
+ 	if (!ret)
+-		ret = regmap_read(usbc->regmap, USBC_REG_FW_REV, &fw);
++		ret = regmap_read(usbc->regmap, USBC_REG_FW_REV, &usbc->fw_rev);
+ 	if (!ret)
+-		ret = regmap_read(usbc->regmap, USBC_REG_FW_MINOR, &fw_minor);
++		ret = regmap_read(usbc->regmap, USBC_REG_FW_MINOR, &usbc->fw_minor);
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "cannot read revision\n");
+ 
+-	dev_info(dev, "MAX77705 USBC hw 0x%02x fw %02x.%02x\n", hw, fw, fw_minor);
++	dev_info(dev, "MAX77705 USBC hw 0x%02x fw %02x.%02x (policy=%s, role_sw=%d, ori_sw=%d)\n",
++		 usbc->hw_rev, usbc->fw_rev, usbc->fw_minor,
++		 policy_names[usbc->policy], !!usbc->role_sw, !!usbc->ori_sw);
+ 
+ 	/* Mask everything, drop stale events, then unmask what we handle. */
+ 	regmap_write(usbc->regmap, USBC_REG_UIC_INT_M, 0xff);
+@@ -418,17 +829,15 @@
+ 		if (ret)
+ 			return dev_err_probe(dev, ret, "cannot request IRQ\n");
+ 
+-		ret = regmap_write(usbc->regmap, USBC_REG_UIC_INT_M,
+-				   (u8)~UIC_INT_USED);
+-		if (ret)
+-			return dev_err_probe(dev, ret, "cannot unmask IRQs\n");
++		regmap_write(usbc->regmap, USBC_REG_UIC_INT_M, (u8)~UIC_INT_USED);
++		regmap_write(usbc->regmap, USBC_REG_CC_INT_M, (u8)~CC_INT_USED);
++		regmap_write(usbc->regmap, USBC_REG_PD_INT_M, (u8)~PD_INT_USED);
+ 	} else {
+-		dev_warn(dev, "no IRQ, attach changes will not be seen\n");
++		dev_warn(dev, "no IRQ assigned, attach events will not be seen\n");
+ 	}
+ 
+-	/* Bring the switch up to date now, then follow attach events. */
++	/* Do not flush_work() inside probe (avoids deferred_probe / role_sw deadlock). */
+ 	schedule_work(&usbc->attach_work);
+-	flush_work(&usbc->attach_work);
+ 
+ 	return 0;
+ }
+@@ -438,6 +847,8 @@
+ 	struct max77705_usbc *usbc = i2c_get_clientdata(client);
+ 
+ 	regmap_write(usbc->regmap, USBC_REG_UIC_INT_M, 0xff);
++	regmap_write(usbc->regmap, USBC_REG_CC_INT_M, 0xff);
++	regmap_write(usbc->regmap, USBC_REG_PD_INT_M, 0xff);
+ }
+ 
+ static const struct of_device_id max77705_usbc_of_match[] = {
+@@ -456,6 +867,7 @@
+ 	.driver = {
+ 		.name = "max77705-usbc",
+ 		.of_match_table = max77705_usbc_of_match,
++		.dev_groups = max77705_usbc_groups,
+ 	},
+ 	.probe = max77705_usbc_probe,
+ 	.remove = max77705_usbc_remove,
+@@ -463,5 +875,5 @@
+ };
+ module_i2c_driver(max77705_usbc_driver);
+ 
+-MODULE_DESCRIPTION("Maxim MAX77705 USB Type-C / MUIC driver");
++MODULE_DESCRIPTION("Maxim MAX77705 USB Type-C / MUIC / PDIC driver");
+ MODULE_LICENSE("GPL");

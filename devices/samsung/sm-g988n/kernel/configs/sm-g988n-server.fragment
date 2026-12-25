@@ -4,7 +4,7 @@
 # Caddy, Podman OCI containers, WireGuard mesh, nftables, Prometheus node_exporter,
 # cgroups v2, namespaces, seccomp, and interactive DRM/evdev UI).
 
-CONFIG_LOCALVERSION="-spiral-g988n-r13-sctp"
+CONFIG_LOCALVERSION="-spiral-g988n-r14c-usb3-otg"
 
 # Server primitives: timers, PTYs, IPC/POSIX mqueue, cgroups v2, namespaces, seccomp, BPF
 CONFIG_POSIX_TIMERS=y
@@ -65,3 +65,20 @@ CONFIG_INPUT_EVDEV=y
 CONFIG_HWMON=y
 CONFIG_THERMAL=y
 CONFIG_THERMAL_OF=y
+
+# USB 3.2 Gen 2 Dual-Role OTG + MAX77705 PD/orientation + SDR host drivers (r14c-usb3-otg)
+CONFIG_USB_DWC3_DUAL_ROLE=y
+CONFIG_USB_DWC3_QCOM=y
+CONFIG_USB_XHCI_HCD=y
+CONFIG_USB_XHCI_PLATFORM=y
+CONFIG_USB_ROLE_SWITCH=y
+CONFIG_TYPEC=y
+CONFIG_TYPEC_MAX77705=y
+CONFIG_PHY_QCOM_QMP_COMBO=y
+CONFIG_PHY_QCOM_QMP_USB=y
+CONFIG_DRM_AUX_BRIDGE=y
+CONFIG_USB_MON=y
+CONFIG_USB_ACM=y
+CONFIG_USB_SERIAL=y
+CONFIG_USB_SERIAL_CP210X=y
+CONFIG_USB_SERIAL_FTDI_SIO=y

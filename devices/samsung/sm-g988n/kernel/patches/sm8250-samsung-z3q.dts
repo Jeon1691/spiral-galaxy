@@ -212,6 +212,34 @@
 		reg = <0x25>;
 		interrupt-parent = <&max77705>;
 		interrupts = <3>;
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			power-role = "dual";
+			data-role = "dual";
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					max77705_con_hs: endpoint {
+						remote-endpoint = <&usb_1_dwc3_hs_out>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+
+					max77705_con_ss: endpoint {
+						remote-endpoint = <&usb_1_qmpphy_out>;
+					};
+				};
+			};
+		};
 	};
 
 	fuel-gauge@36 {
@@ -231,4 +259,45 @@
 	vdda-phy-supply = <&vreg_l5a_0p88>;
 	vdda-pll-supply = <&vreg_l9a_1p2>;
 	status = "okay";
+};
+
+&apps_rsc {
+	regulators-0 {
+		vreg_l18a_0p9: ldo18 {
+			regulator-name = "vreg_l18a_0p9";
+			regulator-min-microvolt = <912000>;
+			regulator-max-microvolt = <912000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+};
+
+&usb_1 {
+	/delete-property/ qcom,select-utmi-as-pipe-clk;
+	status = "okay";
+};
+
+&usb_1_dwc3 {
+	/* Cover DWC_usb31 LLUCTL(0) at 0xd024 (sm8250.dtsi only maps 0xcd00) */
+	reg = <0x0 0x0a600000 0x0 0xe000>;
+	dr_mode = "otg";
+	/delete-property/ maximum-speed;
+	phys = <&usb_1_hsphy>, <&usb_1_qmpphy QMP_USB43DP_USB3_PHY>;
+	phy-names = "usb2-phy", "usb3-phy";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+};
+
+&usb_1_dwc3_hs_out {
+	remote-endpoint = <&max77705_con_hs>;
+};
+
+&usb_1_qmpphy {
+	vdda-phy-supply = <&vreg_l9a_1p2>;
+	vdda-pll-supply = <&vreg_l18a_0p9>;
+	status = "okay";
+};
+
+&usb_1_qmpphy_out {
+	remote-endpoint = <&max77705_con_ss>;
 };

@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Reproducible multi-stage Debian 12 ARM64 build for OCUDU 5G SA gNB + srsRAN_4G srsUE.
+# Supports both RF-less ZeroMQ end-to-end baseband testing and Ettus UHD USB 3.0 SDRs.
+# Tuned for Snapdragon 865 / Cortex-A77 (ARMv8.2-A + fp16 + dotprod + crypto) with
+# FFTW_ESTIMATE cold-start planning so ARM64 srsUE initializes in < 1 second.
+FROM debian:bookworm-slim AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+ARG OCUDU_REV=dd68007
+ARG SRSRAN4G_REV=a5ed6e7
+ARG OCUDU_MCPU=cortex-a77+crypto
+ARG SRSRAN4G_ARCH=armv8.2-a+fp16+dotprod+crypto
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    cmake \
+    git \
+    libboost-program-options-dev \
+    libconfig++-dev \
+    libfftw3-dev \
+    libgtest-dev \
+    libmbedtls-dev \
+    libsctp-dev \
+    libuhd-dev \
+    libyaml-cpp-dev \
+    libzmq3-dev \
+    ninja-build \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+# 1. Build OCUDU gNB (ZeroMQ + UHD enabled)
+RUN git clone --filter=blob:none https://gitlab.com/ocudu/ocudu.git /src/ocudu \
+    && git -C /src/ocudu checkout "${OCUDU_REV}" \
+    && cmake -S /src/ocudu -B /src/ocudu/build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DMCPU="${OCUDU_MCPU}" \
+        -DENABLE_EXPORT=ON \
+        -DENABLE_ZEROMQ=ON \
+        -DENABLE_UHD=ON \
+        -DBUILD_TESTING=OFF \
+    && ninja -C /src/ocudu/build -j"$(nproc)" gnb \
+    && install -D -m 0755 /src/ocudu/build/apps/gnb/gnb /opt/ran/bin/gnb \
+    && strip /opt/ran/bin/gnb
+
+# 2. Build srsRAN_4G srsUE + RF plugins (ZeroMQ + UHD) with FFTW_ESTIMATE for fast ARM64 init
+RUN git clone --filter=blob:none https://github.com/srsran/srsRAN_4G.git /src/srsRAN_4G \
+    && git -C /src/srsRAN_4G checkout "${SRSRAN4G_REV}" \
+    && sed -i 's/FFTW_MEASURE/FFTW_ESTIMATE/g' \
+        /src/srsRAN_4G/lib/src/phy/dft/dft_fftw.c \
+        /src/srsRAN_4G/lib/src/phy/ch_estimation/cedron_freq_estimator.c \
+    && cmake -S /src/srsRAN_4G -B /src/srsRAN_4G/build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DGCC_ARCH="${SRSRAN4G_ARCH}" \
+        -DENABLE_ZEROMQ=ON \
+        -DENABLE_WERROR=OFF \
+        -DENABLE_GUI=OFF \
+        -DBUILD_TESTS=OFF \
+    && ninja -C /src/srsRAN_4G/build -j"$(nproc)" srsue srsran_rf_zmq srsran_rf_uhd \
+    && install -D -m 0755 /src/srsRAN_4G/build/srsue/src/srsue /opt/ran/bin/srsue \
+    && strip /opt/ran/bin/srsue \
+    && mkdir -p /opt/ran/lib \
+    && find /src/srsRAN_4G/build /src/ocudu/build -name '*.so*' -exec cp -a {} /opt/ran/lib/ \;
+
+# 3. Runtime stage (non-root Debian 12 ARM64 image)
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    iperf3 \
+    iproute2 \
+    iputils-ping \
+    libboost-program-options1.74.0 \
+    libconfig++9v5 \
+    libfftw3-single3 \
+    libmbedcrypto7 \
+    libsctp1 \
+    libuhd4.3.0 \
+    libyaml-cpp0.7 \
+    libzmq5 \
+    lksctp-tools \
+    procps \
+    tcpdump \
+    uhd-host \
+    usbutils \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --shell /bin/bash ranlab \
+    && mkdir -p /etc/ran /var/log/ran \
+    && chown -R ranlab:ranlab /etc/ran /var/log/ran
+
+COPY --from=builder /opt/ran/bin/gnb /usr/local/bin/gnb
+COPY --from=builder /opt/ran/bin/srsue /usr/local/bin/srsue
+COPY --from=builder /opt/ran/lib/ /usr/local/lib/
+RUN ldconfig && ! ldd /usr/local/bin/gnb /usr/local/bin/srsue | grep -q "not found"
+
+USER ranlab
+WORKDIR /etc/ran
+CMD ["/usr/local/bin/gnb", "--help"]

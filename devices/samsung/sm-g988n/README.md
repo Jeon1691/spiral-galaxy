@@ -15,7 +15,7 @@ See [`docs/G988N-QUALIFICATION-20261224.md`](../../../docs/G988N-QUALIFICATION-2
   - Sparse flashing format: Standard AOSP `28x12` (`aosp-28x12`), 100% RAW across `[0, 768 MiB + 4 KiB)`.
 - **Wireless**: Broadcom `BCM4375B1` on Qualcomm PCIe RC0 (`qcom,pcie@1c00000`, `14e4:4475`, native MSI + Stage-1 `arm-smmu`). [`kernel/patches/brcmfmac-bcm4375-hostcap.patch`](kernel/patches/brcmfmac-bcm4375-hostcap.patch) adds chip/PCIe IDs, IPC v7 `host_cap` (`0x00821407` at `shared+84`), and `samsung,z3q` `lpo_select=2` fallback so unmodified stock vendor firmware (`18.41.117`) and NVRAM (`nvram.txt_CS01_semco_b1`) boot in 0.4 s.
 - **Power / Charging**: Maxim `MAX77705` PASS2 on `i2c0` (`0x980000`, PMIC `0x66`, charger `0x69`, USBC `0x25`, `max17042` fuel gauge `0x36`), probed via [`kernel/patches/i2c-qcom-geni-force-fifo.patch`](kernel/patches/i2c-qcom-geni-force-fifo.patch) (`i2c_qcom_geni.r8q_force_fifo=1`).
-- **USB**: Qualcomm `dwc3` (`a600000.dwc3`, peripheral gadget ACM + ECM for recovery SSH/diagnostics).
+- **USB 3.2 Gen 2 Dual-Role OTG (`r14c-usb3-otg`)**: Qualcomm `dwc3` (`a600000.usb`, `reg` expanded to `0xe000` so `DWC3_LLUCTL(0)` at `0xd024` is safely mapped) + `usb_1_qmpphy` (`phy@88e8000`, `vreg_l9a_1p2` + `vreg_l18a_0p9` `912 mV`) + [`kernel/patches/max77705-usbc-dualrole-pd.patch`](kernel/patches/max77705-usbc-dualrole-pd.patch) (`role_policy` boot-default `peripheral` for `usb0` recovery SSH at `super-speed-plus` 10 Gbps; runtime-switchable to `host` xHCI `10000M` or `auto` via `profiles/ran-5g/spiral-usb-role.sh` with Wi-Fi dead-man's-switch watchdog and simultaneous VBUS sink charging).
 
 ## Proprietary Blobs (Never Committed)
 
