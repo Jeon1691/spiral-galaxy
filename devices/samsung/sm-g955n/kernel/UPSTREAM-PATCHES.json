@@ -71,6 +71,24 @@
       "sha256": "b1ffd9262086667890174c1b63734b99e3183959ae40b6ac1ddd636da4720c3b"
     },
     {
+      "name": "0059-mainline-sm-g955n-stmfts-touch.patch",
+      "repo_path": "patches/proposals/0059-mainline-sm-g955n-stmfts-touch.patch",
+      "target": "linux-6.18",
+      "sha256": "3100572a628fcd903f10acabb36e1aa798443cbe962d511ff3998bc3ac1e2ea4"
+    },
+    {
+      "name": "0060-uniloader-sm-g955n-touch-supplies.patch",
+      "repo_path": "patches/proposals/0060-uniloader-sm-g955n-touch-supplies.patch",
+      "target": "uniloader",
+      "sha256": "7838c0197b4aa7d6ff83bc22a734a6f2f75c89ef7afc1e4c51109d95465e0cdf"
+    },
+    {
+      "name": "0061-mainline-sm-g955n-fts8cd56.patch",
+      "repo_path": "patches/proposals/0061-mainline-sm-g955n-fts8cd56.patch",
+      "target": "linux-6.18",
+      "sha256": "56c6bc1cc8d7ad7de6ab7fc4bbfa9c19d94e94e4d0c0fc8ce4c38131ab49e817"
+    },
+    {
       "name": "0062-mainline-exynos8895-ufs-hibern8-confirmation.patch",
       "repo_path": "patches/proposals/0062-mainline-exynos8895-ufs-hibern8-confirmation.patch",
       "target": "linux-6.18",

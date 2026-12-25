@@ -76,6 +76,7 @@ Testing `R26` on physical hardware surfaced four real-world operational gaps. Al
 | `10` | `6.18.0-spiral-g955n-r27` | **Remote SSH `/sbin/reboot`** | **`7.5 GiB`** (`2097152x4K`) | `CHARGING_ENABLED=0` (`0x14`, `0 mA`) | `10-nginx.sh:OK 20-cron.sh:OK` | **PASS** (autonomous ~18 s return, zero-touch HTTP 200) |
 | `11` | `6.18.0-spiral-g955n-r27` | `BOOT`-only `R27` temp-fix | **`7.5 GiB`** (`2097152x4K`) | `SOC_HIGH_PAUSE` → `CHARGING_ENABLED=0` (`0x14`, `0 mA`) | `10-nginx.sh:OK 20-cron.sh:OK` | **PASS** (production-ready 24/7 server state) |
 | `13` | `6.18.0-spiral-g955n-r28` | `BOOT`-only `R28` upgrade | **`7.5 GiB`** (`216 MiB` used, `3%`) | `SOC_HIGH_PAUSE` (`soc_c10=486`) → `CHARGING_ENABLED=0` (`0x14`, `0 mA`) | `10-nginx.sh:OK 20-cron.sh:OK 30-node-exporter.sh:OK 40-caddy.sh:OK` | **PASS** (Podman OCI + Caddy + Prometheus TMU + `spiral-drm-ui`) |
+| `14` | `6.18.0-spiral-g955n-r29` | `BOOT`-only `R29` touch fix | **`7.5 GiB`** (`216 MiB` used, `3%`) | `SOC_HIGH_PAUSE` (`soc_c10=486`) → `CHARGING_ENABLED=0` (`0x14`, `0 mA`) | `10-nginx.sh:OK 20-cron.sh:OK 30-node-exporter.sh:OK 40-caddy.sh:OK` | **PASS** (**`FTS8CD56` `0x3670` capacitive multi-touch live on `1440×2960` `spiral-drm-ui`**) |
 
 ---
 
@@ -94,7 +95,10 @@ Following a clean **2.5-hour continuous burn-in** on `R27` (`uptime 2:33`, `load
   - Integrated pinned `GPL-2.0-only` [`g955n-tmu-hwmon.c`](../devices/samsung/sm-g955n/kernel/patches/g955n-tmu-hwmon.c) (`0x10080000` / `0x10084000`, read-only factory two-point trim).
   - Live physical readings exported through both `spiral-health power` and Prometheus `node_exporter`: `big_cpu_0=48.606 °C`, `little_cpu=48.606 °C`, `big_cpu_5=48.0 °C`, `gpu=46.0 °C`, `isp_1=47.0 °C`, `isp_2=46.0 °C` (`thermal_zone0/1` = `48.606 °C`).
   - `spiral-battery-guard` monitors `soc_c10=486` alongside SoC hysteresis (`70.0 °C` SoC thermal emergency cutoff / `60.0 °C` resume).
-- **Native `1440×2960 @ 60 Hz` `spiral-drm-ui` + Physical Keys**:
+- **Native `1440×2960 @ 60 Hz` `spiral-drm-ui` + `FTS8CD56` Capacitive Multi-Touch & Physical Keys (`R28` → `R29`)**:
   - `spiral-drm-ui` (66 KB stripped ARM64) rendered at native `1440×2960 @ 60 Hz` over `simpledrm` `/dev/dri/card0` with zero-flicker double-buffered page flips (`SETCRTC_DONE rc=0`, `PAGE_FLIP_OK fb=43 event=COMPLETE`).
-  - `gpio-keys` (`/dev/input/event0`, `Power` / `Volume Up` / `Volume Down` / `Bixby`) bound cleanly for hardware scrolling and OLED sleep/wake. *(Note: `st,stmfts` at `i2c 0x49` returned `-110` (`-ETIMEDOUT`) with SPEEDY-only init on `SKC rev 10`, indicating ACPM touch-rail bring-up is required for full capacitive touch on this revision.)*
+  - Root-caused `R28`'s `stmfts 0-0049` `-110` timeout: `/proc/interrupts` confirmed `LDO34`/`LDO35` SPEEDY power and I2C communication on `108e0000.i2c` were working, while `SM-G955N`'s **STMicroelectronics `FTS8CD56`** requires Samsung's `0xb6` reset/ID/counted-FIFO protocol instead of mainline `0xa0`.
+  - Applied pinned `0061-mainline-sm-g955n-fts8cd56.patch` (`compatible = "st,fts8cd56"`) in **`6.18.0-spiral-g955n-r29`** (`BOOT`-only upgrade, `BOOT_COUNT=14`) and verified live on physical `SM-G955N`:
+    - `input: stmfts as .../108e0000.i2c/i2c-0/0-0049/input/input0` (`chip_id=0x3670`, `stmfts_irq` active on `gpa1 0`)
+    - `spiral-drm-ui`: `INPUT_ATTACH /dev/input/event0 name='stmfts' touch=1 mt=1 keys=0 x=[0..1439] y=[0..2959]` + `INPUT_ATTACH /dev/input/event1 name='gpio-keys' touch=0 mt=0 keys=1` (full 60 FPS touch scrolling, tab switching, sticky-header tap-to-top, and power-key OLED sleep/wake).
 
