@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "id": {
+    "manufacturer": "samsung",
+    "model": "SM-G991N",
+    "market": "KR"
+  },
+  "status": "hardware-verified",
+  "devicetree": {
+    "model": "Samsung Galaxy S21 5G (SM-G991N)",
+    "compatible": [
+      "samsung,o1s",
+      "samsung,exynos2100"
+    ]
+  },
+  "boot": {
+    "format": "android-boot",
+    "kernel_base": "7.3-rc5",
+    "localversion_prefix": "-spiral-g991n",
+    "bootargs_extra": [
+      "console=tty0",
+      "fbcon=font:TER16x32",
+      "loglevel=4",
+      "panic=5",
+      "oops=panic",
+      "clk_ignore_unused",
+      "pd_ignore_unused"
+    ]
+  },
+  "storage": {
+    "partition_name": "userdata",
+    "device_node": "/dev/sda34",
+    "bus_device": "13100000.ufs",
+    "start_512b": 27082752,
+    "size_512b": 472694784,
+    "logical_block_size": 4096,
+    "sealed_root_bytes": 805306368,
+    "seal_area_bytes": 4096,
+    "writable_offset_bytes": 1073741824,
+    "writable_length_bytes": 9663676416,
+    "sparse_format": "aosp-28x12"
+  },
+  "network": {
+    "ssh_port": 2222,
+    "host_alias": "spiral-g991n-r2",
+    "wifi_link_local_ipv6": "fe80::53:47ff:fe99:1010",
+    "usb_link_local_ipv6": "fe80::53:47ff:fe99:1002",
+    "wlan_modules": []
+  },
+  "power": {
+    "min_preflight_capacity_pct": 50,
+    "charger_driver": "max77705",
+    "wdt_keepalive": false
+  },
+  "recovery": {
+    "mode": "Samsung Download Mode (Odin/LOKE)",
+    "usb_vid_pid": "04e8:685d",
+    "stock_backup_required": true
+  },
+  "qualification_doc": "docs/G991N-QUALIFICATION-20261225.md"
+}

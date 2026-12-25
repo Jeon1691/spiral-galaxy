@@ -1,0 +1,200 @@
+From: SpiralGalaxy <noreply@spiral-galaxy.local>
+Subject: [PATCH] regulator/input: enable SM-G991N (o1s) ACPM touch rails and defer probe cleanly
+
+Unlike Galaxy S21+ (t2s), which powers the SLSI touch controller via an
+external S2DOS05 I2C PMIC on hsi2c_1, Galaxy S21 5G Korea (SM-G991N / o1s)
+disables hsi2c_1 and powers touch via two ACPM-managed PMIC LDOs verified
+in stock live-fdt.dts and Exynos 2100 PMIC drivers:
+  - tsp_io   (1.8 V): S2MPS23 LDO27 (master PMIC, speedy ch 0, ctrl 0x5F)
+  - tsp_avdd (3.0 V): S2MPS24 LDO21 (slave  PMIC, speedy ch 1, ctrl 0x54)
+
+Also fix sec_input_parse_dt() / slsi_ts_init() to propagate -EPROBE_DEFER
+safely when hsi2c_8 probes before acpm_ipc registers these regulators,
+without passing ERR_PTR values into regulator_put().
+---
+--- a/drivers/regulator/t2s_s2mps23_ldo25.c
++++ b/drivers/regulator/t2s_s2mps23_ldo25.c
+@@ -172,6 +172,44 @@
+ 	.enable_time = 1000,
+ };
+ 
++/* SM-G991N (o1s): S2MPS23 LDO27 (ctrl 0x5F, master speedy ch 0) = tsp_io 1.8 V */
++static const struct regulator_desc o1s_s2mps23_ldo27_desc = {
++	.name = "tsp_io",
++	.of_match = "tsp-io",
++	.ops = &t2s_ldo25_ops,
++	.type = REGULATOR_VOLTAGE,
++	.owner = THIS_MODULE,
++	.min_uV = 700000,
++	.uV_step = 25000,
++	.n_voltages = 64,
++	.enable_time = 1000,
++};
++
++/* SM-G991N (o1s): S2MPS24 LDO21 (ctrl 0x54, slave speedy ch 1) = tsp_avdd 3.0 V */
++static const struct regulator_desc o1s_s2mps24_ldo21_desc = {
++	.name = "tsp_avdd",
++	.of_match = "tsp-avdd",
++	.ops = &t2s_ldo25_ops,
++	.type = REGULATOR_VOLTAGE,
++	.owner = THIS_MODULE,
++	.min_uV = 1800000,
++	.uV_step = 25000,
++	.n_voltages = 64,
++	.enable_time = 1000,
++};
++
++struct t2s_acpm_ldo_cfg {
++	u8 ctrl_reg;
++	const struct regulator_desc *desc;
++};
++
++static const struct t2s_acpm_ldo_cfg cfg_s2mps23_ldo20 = { 0x58, &t2s_ldo20_desc };
++static const struct t2s_acpm_ldo_cfg cfg_s2mps23_ldo24 = { 0x5c, &t2s_ldo24_desc };
++static const struct t2s_acpm_ldo_cfg cfg_s2mps23_ldo25 = { 0x5d, &t2s_ldo25_desc };
++static const struct t2s_acpm_ldo_cfg cfg_s2mps23_ldo26 = { 0x5e, &t2s_ldo26_desc };
++static const struct t2s_acpm_ldo_cfg cfg_s2mps23_ldo27 = { 0x5f, &o1s_s2mps23_ldo27_desc };
++static const struct t2s_acpm_ldo_cfg cfg_s2mps24_ldo21 = { 0x54, &o1s_s2mps24_ldo21_desc };
++
+ static int t2s_ldo25_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -179,17 +217,16 @@
+ 	struct t2s_ldo25 *l;
+ 	struct regulator_config config = { };
+ 	struct regulator_dev *rdev;
+-
+ 	const struct of_device_id *match;
++	const struct t2s_acpm_ldo_cfg *cfg;
++	u8 pre = 0, post = 0;
+ 
+ 	l = devm_kzalloc(dev, sizeof(*l), GFP_KERNEL);
+ 	if (!l)
+ 		return -ENOMEM;
+ 	match = of_match_node(dev->driver->of_match_table, np);
+-	if (match && match->data)
+-		l->ctrl_reg = (u8)(uintptr_t)match->data;
+-	else
+-		l->ctrl_reg = S2MPS23_REG_L25CTRL;
++	cfg = (match && match->data) ? match->data : &cfg_s2mps23_ldo25;
++	l->ctrl_reg = cfg->ctrl_reg;
+ 
+ 	l->acpm_chan = 2;
+ 	l->pmic_type = 1;
+@@ -206,28 +243,32 @@
+ 	if (IS_ERR(l->acpm))
+ 		return dev_err_probe(dev, PTR_ERR(l->acpm), "no acpm handle\n");
+ 
++	l->acpm->ops->pmic.read_reg(l->acpm, l->acpm_chan, l->pmic_type,
++				    l->ctrl_reg, l->pmic_chan, &pre);
++
+ 	config.dev = dev;
+ 	config.driver_data = l;
+ 
+-	rdev = devm_regulator_register(dev,
+-			l->ctrl_reg == 0x58 ? &t2s_ldo20_desc :
+-			l->ctrl_reg == 0x5c ? &t2s_ldo24_desc :
+-			l->ctrl_reg == 0x5e ? &t2s_ldo26_desc : &t2s_ldo25_desc,
+-			&config);
++	rdev = devm_regulator_register(dev, cfg->desc, &config);
+ 	if (IS_ERR(rdev))
+ 		return dev_err_probe(dev, PTR_ERR(rdev),
+-				     "failed to register LDO25 regulator\n");
++				     "failed to register ACPM LDO regulator\n");
+ 
+-	dev_info(dev, "S2MPS23 LDO ctrl=0x%x registered, enabled=%d\n",
+-		 l->ctrl_reg, t2s_ldo25_is_enabled(rdev));
++	l->acpm->ops->pmic.read_reg(l->acpm, l->acpm_chan, l->pmic_type,
++				    l->ctrl_reg, l->pmic_chan, &post);
++	dev_info(dev, "ACPM PMIC(chan=%u) LDO %s ctrl=0x%02x pre=0x%02x post=0x%02x enabled=%d\n",
++		 l->pmic_chan, cfg->desc->name, l->ctrl_reg, pre, post,
++		 t2s_ldo25_is_enabled(rdev));
+ 	return 0;
+ }
+ 
+ static const struct of_device_id t2s_ldo25_of_match[] = {
+-	{ .compatible = "t2s,s2mps23-ldo20", .data = (void *)(uintptr_t)0x58 },
+-	{ .compatible = "t2s,s2mps23-ldo24", .data = (void *)(uintptr_t)0x5c },
+-	{ .compatible = "t2s,s2mps23-ldo25", .data = (void *)(uintptr_t)0x5d },
+-	{ .compatible = "t2s,s2mps23-ldo26", .data = (void *)(uintptr_t)0x5e },
++	{ .compatible = "t2s,s2mps23-ldo20", .data = &cfg_s2mps23_ldo20 },
++	{ .compatible = "t2s,s2mps23-ldo24", .data = &cfg_s2mps23_ldo24 },
++	{ .compatible = "t2s,s2mps23-ldo25", .data = &cfg_s2mps23_ldo25 },
++	{ .compatible = "t2s,s2mps23-ldo26", .data = &cfg_s2mps23_ldo26 },
++	{ .compatible = "t2s,s2mps23-ldo27", .data = &cfg_s2mps23_ldo27 },
++	{ .compatible = "t2s,s2mps24-ldo21", .data = &cfg_s2mps24_ldo21 },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, t2s_ldo25_of_match);
+--- a/drivers/regulator/Makefile
++++ b/drivers/regulator/Makefile
+@@ -218,5 +218,6 @@
+ obj-$(CONFIG_REGULATOR_WM8350) += wm8350-regulator.o
+ obj-$(CONFIG_REGULATOR_WM8400) += wm8400-regulator.o
+ obj-$(CONFIG_REGULATOR_WM8994) += wm8994-regulator.o
++obj-y += t2s_s2mps23_ldo25.o
+ 
+ ccflags-$(CONFIG_REGULATOR_DEBUG) += -DDEBUG
+--- a/drivers/input/sec_input/sec_common_fn.c
++++ b/drivers/input/sec_input/sec_common_fn.c
+@@ -1490,27 +1490,33 @@
+ 		if (!pdata->not_support_io_ldo) {
+ 			pdata->dvdd = regulator_get(dev, "tsp_io_ldo");
+ 			if (IS_ERR_OR_NULL(pdata->dvdd)) {
+-				input_err(true, dev, "%s: Failed to get %s regulator.\n",
+-						__func__, "tsp_io_ldo");
+-				ret = PTR_ERR(pdata->dvdd);
++				ret = pdata->dvdd ? PTR_ERR(pdata->dvdd) : -EINVAL;
++				pdata->dvdd = NULL;
++				input_err(true, dev, "%s: Failed to get %s regulator (%d).\n",
++						__func__, "tsp_io_ldo", ret);
+ #if !IS_ENABLED(CONFIG_QGKI)
+ 				if (gpio_is_valid(pdata->gpio_spi_cs))
+ 					gpio_free(pdata->gpio_spi_cs);
+ #endif
+-				return -EINVAL;
++				return (ret == -EPROBE_DEFER) ? -EPROBE_DEFER : -EINVAL;
+ 			}
+ 		}
+  
+ 		pdata->avdd = regulator_get(dev, "tsp_avdd_ldo");
+ 		if (IS_ERR_OR_NULL(pdata->avdd)) {
+-			input_err(true, dev, "%s: Failed to get %s regulator.\n",
+-					__func__, "tsp_avdd_ldo");
+-			ret = PTR_ERR(pdata->avdd);
++			ret = pdata->avdd ? PTR_ERR(pdata->avdd) : -EINVAL;
++			pdata->avdd = NULL;
++			input_err(true, dev, "%s: Failed to get %s regulator (%d).\n",
++					__func__, "tsp_avdd_ldo", ret);
++			if (!pdata->not_support_io_ldo && !IS_ERR_OR_NULL(pdata->dvdd)) {
++				regulator_put(pdata->dvdd);
++				pdata->dvdd = NULL;
++			}
+ #if !IS_ENABLED(CONFIG_QGKI)
+ 			if (gpio_is_valid(pdata->gpio_spi_cs))
+ 				gpio_free(pdata->gpio_spi_cs);
+ #endif
+-			return -EINVAL;
++			return (ret == -EPROBE_DEFER) ? -EPROBE_DEFER : -EINVAL;
+ 		}
+ 	}
+ 
+--- a/drivers/input/sec_input/slsi/slsi_core.c
++++ b/drivers/input/sec_input/slsi/slsi_core.c
+@@ -1577,8 +1577,14 @@
+ 	wakeup_source_unregister(ts->plat_data->sec_ws);
+ err_null_tdata:
+ error_allocate_mem:
+-	regulator_put(pdata->dvdd);
+-	regulator_put(pdata->avdd);
++	if (!IS_ERR_OR_NULL(pdata->dvdd)) {
++		regulator_put(pdata->dvdd);
++		pdata->dvdd = NULL;
++	}
++	if (!IS_ERR_OR_NULL(pdata->avdd)) {
++		regulator_put(pdata->avdd);
++		pdata->avdd = NULL;
++	}
+ error_allocate_tdata:
+ error_allocate_pdata:
+ 	input_err(true, &client->dev, "%s: failed(%d)\n", __func__, ret);

@@ -584,6 +584,14 @@ pre code {
   --c7: "RAM Free";
 }
 
+.cluster-table {
+  --c2: "SoC / Kernel";
+  --c3: "wg0 Mesh";
+  --c4: "Storage / Crypto";
+  --c5: "Touch & Services";
+  --c6: "HA & Auto-Heal";
+}
+
 @container (width < 680px) {
   .data-table,
   .data-table thead,

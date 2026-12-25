@@ -363,6 +363,36 @@ fn validates_real_sm_g988n_port_profile_and_matches_committed_header() {
 }
 
 #[test]
+fn validates_real_sm_g991n_port_profile_and_matches_committed_header() {
+    use spiral_catalog::{PortProfile, PortStatus};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog = Catalog::from_directory(&root.join("catalog/ports")).unwrap();
+    let g991n = catalog.exact(&id("samsung", "SM-G991N", "KR")).unwrap();
+    assert_eq!(g991n.native_debian.level, EvidenceLevel::HardwareVerified);
+
+    let profile = PortProfile::from_file(&root.join("devices/samsung/sm-g991n/port.json")).unwrap();
+    assert_eq!(profile.status, PortStatus::HardwareVerified);
+    profile.validate_against_catalog(&catalog).unwrap();
+    assert_eq!(profile.write_window_sectors(), (29179904, 48054272));
+
+    let committed_header = std::fs::read_to_string(
+        root.join("devices/samsung/sm-g991n/kernel/patches/spiral-write-window.h"),
+    )
+    .unwrap();
+    assert_eq!(profile.render_write_window_header(), committed_header);
+
+    let conf = profile
+        .render_device_conf("9910e210-5a21-4f88-9b34-01552100a001")
+        .unwrap();
+    assert!(conf.contains("SPIRAL_DEVICE_MODEL='SM-G991N'"));
+    assert!(conf.contains("SPIRAL_PART_NAME='userdata'"));
+    assert!(conf.contains("SPIRAL_PART_DEV='/dev/sda34'"));
+    assert!(conf.contains("SPIRAL_STORAGE_BUS='13100000.ufs'"));
+    assert!(conf.contains("SPIRAL_WLAN_MODULES=''"));
+}
+
+#[test]
 fn validates_real_pixel_10_port_profile_and_matches_committed_header() {
     use spiral_catalog::{PortProfile, PortStatus};
 

@@ -7,7 +7,7 @@
   <title>SpiralGalaxy — Repurpose ARM64 Smartphones into Hardened Debian Micro-Servers</title>
   <meta name="description" content="Vendor- and SoC-agnostic open-source platform for turning retired ARM64 mobile hardware into fail-closed, headless native Debian 12 micro-servers with Ed25519 SPGROOT1 verification, Wi-Fi A/B OTA rollback, Podman OCI, WireGuard mesh, and 0 mA USB buck passthrough.">
   <meta property="og:title" content="SpiralGalaxy — Native Debian ARM64 Micro-Servers on Retired Mobile Silicon">
-  <meta property="og:description" content="Hardware-verified across Exynos 8895, Qualcomm Snapdragon 865, and Google Tensor G5 — plus zero-hardware QEMU ARM64 qualification.">
+  <meta property="og:description" content="Hardware-verified across Exynos 8895, Exynos 2100, Qualcomm Snapdragon 865, and Google Tensor G5 — plus live 2-phone WireGuard cluster &amp; zero-hardware QEMU qualification.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://spiral-galaxy.develicit.dev/">
   <meta property="og:image" content="https://spiral-galaxy.develicit.dev/assets/s8plus-r29-telemetry.png">
@@ -54,7 +54,7 @@
   <main id="main-content">
     <section id="top" class="hero">
       <div class="container hero-inner">
-        <p class="eyebrow">Open-Source · GPL-2.0 / MIT · Mainline Linux 6.18 &amp; GKI 6.12</p>
+        <p class="eyebrow">Open-Source · GPL-2.0 / MIT · Mainline Linux 6.18 / 7.3 &amp; GKI 6.12</p>
         <img
           class="hero-logo"
           src="assets/spiral-galaxy-logo.png"
@@ -76,20 +76,20 @@
 
         <dl class="kpi-grid" aria-label="Verified Hardware Highlights">
           <div class="kpi-card">
-            <dt>Verified SoC Vendors</dt>
-            <dd><strong>3 + QEMU</strong><span>Exynos · Snapdragon · Tensor G5</span></dd>
+            <dt>Hardware-Verified</dt>
+            <dd><strong>4 Phones + QEMU</strong><span>Exynos 8895/2100 · SM8250 · Tensor G5</span></dd>
           </div>
           <div class="kpi-card">
-            <dt>8-Core SHA-256 (S8+)</dt>
-            <dd><strong>430.8 MiB/s</strong><span>7.27× scaling · 59.4 °C peak</span></dd>
+            <dt>8-Core SHA-256 (S21)</dt>
+            <dd><strong>4.39 GB/s</strong><span>9.8× scaling · 1.4 GB/s UFS 3.1</span></dd>
           </div>
           <div class="kpi-card">
             <dt>24/7 Battery Current</dt>
-            <dd><strong>0.00 mA</strong><span>MAX77865 0x14 USB buck bypass</span></dd>
+            <dd><strong>0.00 mA</strong><span>S8+ MAX77865 0x14 USB buck bypass</span></dd>
           </div>
           <div class="kpi-card">
-            <dt>Wi-Fi A/B Root OTA</dt>
-            <dd><strong>Auto Rollback</strong><span>Verified live Boot 16 → 21, zero USB</span></dd>
+            <dt>Physical 2-Phone HA</dt>
+            <dd><strong>S8+ ↔ S21 wg0</strong><span>Podman LB · Failover · B3 Auto-Heal</span></dd>
           </div>
         </dl>
       </div>
@@ -127,8 +127,8 @@
             <p class="section-sub">Maturity levels are strictly evidence-gated (<code>catalog-only</code> → <code>external-report</code> → <code>vm-verified</code> → <code>hardware-verified</code>). Unverified models always fail closed.</p>
           </div>
           <div class="filter-bar" role="group" aria-label="Filter devices by verification status">
-            <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All (7)</button>
-            <button type="button" class="filter-btn" data-filter="hardware-verified" aria-pressed="false">Hardware Verified (3)</button>
+            <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All (8)</button>
+            <button type="button" class="filter-btn" data-filter="hardware-verified" aria-pressed="false">Hardware Verified (4)</button>
             <button type="button" class="filter-btn" data-filter="vm-verified" aria-pressed="false">VM Verified (1)</button>
             <button type="button" class="filter-btn" data-filter="other" aria-pressed="false">Draft / Hold (3)</button>
           </div>
@@ -155,6 +155,14 @@
                 <td><code>9 GiB</code> (8G overlay + 1G Slot B)</td>
                 <td><span class="badge badge-hw">hardware-verified</span></td>
                 <td>Wi-Fi A/B OTA rollback, <code>S2MPS17</code> ACPM rails, <code>FTS8CD56</code> touch, 9-ch TMU, Podman OCI, WireGuard <code>wg0</code>, <code>0 mA</code> buck bypass</td>
+              </tr>
+              <tr data-status="hardware-verified">
+                <th scope="row">Samsung Galaxy S21 5G (<code>o1s</code>)<br><code>samsung/KR/SM-G991N</code></th>
+                <td>Exynos 2100 · 8 GiB</td>
+                <td>Mainline <code>7.3-rc5</code> (<code>r2</code>)</td>
+                <td><code>9 GiB</code> (8G overlay + 1G Slot B)</td>
+                <td><span class="badge badge-hw">hardware-verified</span></td>
+                <td>Live 2-phone <code>wg0</code> cluster w/ S8+, <code>1.4 GB/s</code> UFS 3.1, <code>4.39 GB/s</code> SHA-256, ACPM <code>S2MPS23/24</code> <code>S6SY792</code> touch, battery-only B3</td>
               </tr>
               <tr data-status="hardware-verified">
                 <th scope="row">Samsung Galaxy S20 Ultra 5G<br><code>samsung/KR/SM-G988N</code></th>
@@ -212,12 +220,13 @@
 
     <section id="evidence" class="section section-alt" aria-labelledby="evidence-heading">
       <div class="container">
-        <h2 id="evidence-heading">Real-Silicon Verification Evidence (<code>SM-G955N</code> <code>r31</code>)</h2>
-        <p class="section-sub">Every figure below was captured directly on physical Samsung Galaxy S8+ hardware running <code>6.18.0-spiral-g955n-r31</code> and sealed Debian 12 ARM64.</p>
+        <h2 id="evidence-heading">Real-Silicon Verification Evidence (<code>SM-G955N</code> &amp; <code>SM-G991N</code>)</h2>
+        <p class="section-sub">Every figure below was captured directly on physical Samsung Galaxy S8+ (<code>r31</code>) and Galaxy S21 5G (<code>r1</code>/<code>r2</code>) hardware running sealed Debian 12 ARM64.</p>
 
         <div class="tabs-root" id="evidence-tabs">
           <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Verification evidence categories">
             <button type="button" role="tab" id="tab-bench" aria-selected="true" focusgroupstart>CPU, Thermal &amp; Power Benchmark</button>
+            <button type="button" role="tab" id="tab-cluster" aria-selected="false">Live 2-Phone Cluster (S8+ ↔ S21)</button>
             <button type="button" role="tab" id="tab-ota" aria-selected="false">Live Wi-Fi A/B OTA Rollback</button>
             <button type="button" role="tab" id="tab-stack" aria-selected="false">Homelab Stack &amp; WireGuard</button>
           </div>
@@ -292,6 +301,49 @@
                 <p class="panel-note">
                   Live hardware hysteresis check: toggling <code>max77865-wired/charging_enabled</code> transitioned <code>0x14 (0.00 mA, 4.320 V)</code> → <code>0x15 (+220.78 mA, Charging, 4.349 V)</code> → <code>0x14 (0.00 mA, 4.324 V)</code> cleanly without dropping USB wall power.
                   <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md" rel="noopener">Full benchmark report →</a>
+                </p>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-cluster" hidden="until-found">
+              <div class="panel-body">
+                <p>Physical Galaxy S8+ (<code>SM-G955N</code>, <code>10.77.0.1</code>) and Galaxy S21 5G (<code>SM-G991N</code>, <code>10.77.0.2</code>) paired directly over encrypted kernel WireGuard <code>wg0</code> with bidirectional Prometheus scraping, symmetric Caddy <code>:8089/cluster</code> Podman OCI load balancing, HA failover, and battery-only B3 auto-heal:</p>
+                <div tabindex="0" role="region" aria-labelledby="cluster-caption" class="table-wrapper">
+                  <table class="data-table cluster-table">
+                    <caption id="cluster-caption">Physical 2-phone SpiralGalaxy cluster nodes and verified S21 silicon results</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Node</th>
+                        <th scope="col">SoC / Kernel</th>
+                        <th scope="col"><code>wg0</code> Mesh</th>
+                        <th scope="col">Storage / Crypto</th>
+                        <th scope="col">Touch &amp; Services</th>
+                        <th scope="col">HA &amp; Auto-Heal</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <th scope="row">Galaxy S8+<br><code>SM-G955N</code></th>
+                        <td>Exynos 8895 · <code>6.18 r31</code> (Slot B)</td>
+                        <td><code>10.77.0.1/24</code> (<code>3.85–4.90 ms</code> RTT)</td>
+                        <td>UFS 2.1 · <code>430.8 MiB/s</code> SHA-256</td>
+                        <td><code>FTS8CD56</code> (<code>S2MPS17</code>) · <code>6/6</code> services</td>
+                        <td>Served 100% traffic solo during S21 reboot; auto-resumed <code>S21 ↔ S8+</code> LB</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Galaxy S21 5G<br><code>SM-G991N</code></th>
+                        <td>Exynos 2100 · <code>7.3-rc5 r2</code></td>
+                        <td><code>10.77.0.2/24</code> (<code>0%</code> loss)</td>
+                        <td><strong>1.4 GB/s</strong> UFS 3.1 · <strong>4.39 GB/s</strong> SHA-256</td>
+                        <td><code>S6SY792</code> (<code>S2MPS23/24</code>) · <code>8/8</code> services</td>
+                        <td>Zero-touch auto-heal across B1, B2, battery-only B3 (<code>USB not attached</code>), and <code>r2</code></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p class="panel-note">
+                  Live kernel write-window guard proved on S21: <code>dd of=/dev/sda1 oflag=direct</code> (sector <code>8192</code>) rejected with <code>critical target error → Remote I/O error</code>.
+                  <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/G991N-QUALIFICATION-20261225.md" rel="noopener">Full S21 &amp; 2-Phone Cluster Report →</a>
                 </p>
               </div>
             </div>

@@ -63,6 +63,25 @@
     {
       "id": {
         "manufacturer": "samsung",
+        "model": "SM-G991N",
+        "market": "KR"
+      },
+      "family": "galaxy-s21",
+      "soc": "exynos2100",
+      "arch": "aarch64",
+      "native_debian": {
+        "level": "hardware-verified",
+        "sources": [
+          "https://github.com/jimmycarles9991-glitch/t2s-mainline-linux"
+        ]
+      },
+      "identity_sources": [
+        "https://www.samsung.com/sec/smartphones/galaxy-s21-5g/"
+      ]
+    },
+    {
+      "id": {
+        "manufacturer": "samsung",
         "model": "SM-S911N",
         "market": "KR"
       },
