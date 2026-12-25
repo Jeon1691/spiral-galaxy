@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **Samsung Galaxy S23 (`samsung/KR/SM-S911N` / `dm1q` / `SM8550`) Read-Only Preflight, Fail-Closed `HOLD` Decision Card & Live-Verified QEMU Scaffold**:
+  - Added `SM-S911N` (`catalog-only`) to `catalog/ports/samsung.json`, [`docs/S911N-PREFLIGHT.md`](docs/S911N-PREFLIGHT.md) documenting the Samsung One UI 9.0 / BIT 8 (`S911NKSS8GZL2`, `ro.boot.other.locked=1`) official bootloader lock gate and full read-only hardware inventory, `devices/samsung/sm-s911n/port.qemu-scaffold.json` (`status: "draft"`, live-verified via `tools/run_qemu_scaffold.py` across 3 ARM64 cold boots + A/B OTA rollback), and `sm-s911n-gki-5.15.fragment`.
+
 ## [0.3.0] - 2026-12-25
 
 Production release adding **live Wi-Fi signed A/B root OTA with automatic rollback**, real **Exynos 8895 `S2MPS17` ACPM PMIC regulators**, **`spiral-drm-ui` v2**, **Prometheus textfile + Grafana fleet observability**, **live cross-node WireGuard `wg0` mesh**, **physical 9-channel CPU/thermal & MAX77865 benchmarks**, **GitHub Pages documentation site (`https://spiral-galaxy.develicit.dev`)**, and **multi-arch GHCR builder containers (`ghcr.io/jeon1691/spiral-galaxy-builder`)**.

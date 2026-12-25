@@ -127,10 +127,10 @@
             <p class="section-sub">Maturity levels are strictly evidence-gated (<code>catalog-only</code> → <code>external-report</code> → <code>vm-verified</code> → <code>hardware-verified</code>). Unverified models always fail closed.</p>
           </div>
           <div class="filter-bar" role="group" aria-label="Filter devices by verification status">
-            <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All (6)</button>
+            <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All (7)</button>
             <button type="button" class="filter-btn" data-filter="hardware-verified" aria-pressed="false">Hardware Verified (3)</button>
             <button type="button" class="filter-btn" data-filter="vm-verified" aria-pressed="false">VM Verified (1)</button>
-            <button type="button" class="filter-btn" data-filter="other" aria-pressed="false">Draft / Hold (2)</button>
+            <button type="button" class="filter-btn" data-filter="other" aria-pressed="false">Draft / Hold (3)</button>
           </div>
         </div>
 
@@ -187,6 +187,14 @@
                 <td><code>8 GiB</code> (QEMU scaffold)</td>
                 <td><span class="badge badge-draft">draft scaffold</span></td>
                 <td>4th SoC vendor preflight scaffold verified offline in QEMU; awaiting physical UFS/GPT dump</td>
+              </tr>
+              <tr data-status="other">
+                <th scope="row">Samsung Galaxy S23 (<code>dm1q</code>)<br><code>samsung/KR/SM-S911N</code></th>
+                <td>Snapdragon 8 Gen 2 (<code>SM8550</code>) · 8 GiB</td>
+                <td>GKI <code>5.15</code> fragment</td>
+                <td><code>8 GiB</code> (QEMU scaffold)</td>
+                <td><span class="badge badge-hold">HOLD (BIT 8)</span></td>
+                <td>Fail-closed preflight on One UI 9.0 / BIT 8 (<code>ro.boot.other.locked=1</code>, no official OEM unlock); QEMU ARM64 scaffold live-verified offline</td>
               </tr>
               <tr data-status="other">
                 <th scope="row">Samsung Galaxy S8<br><code>samsung/KR/SM-G950N</code></th>

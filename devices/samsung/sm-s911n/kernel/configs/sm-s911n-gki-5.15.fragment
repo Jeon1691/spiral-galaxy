@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SpiralGalaxy SM-S911N (Galaxy S23 / dm1q / Qualcomm SM8550 kalama)
+# Open-source Android GKI 5.15 (android13-5.15) server kernel fragment.
+#
+# Verified against stock SM-S911N /proc/config.gz (5.15.197-android13-8):
+#   Already built-in (=y) in stock GKI:
+#     CONFIG_CGROUPS, CONFIG_MEMCG, CONFIG_NAMESPACES, CONFIG_SECCOMP_FILTER,
+#     CONFIG_OVERLAY_FS, CONFIG_WIREGUARD, CONFIG_TUN, CONFIG_BRIDGE,
+#     CONFIG_VETH, CONFIG_FUSE_FS, CONFIG_BPF_SYSCALL, CONFIG_INPUT_EVDEV,
+#     CONFIG_THERMAL, CONFIG_SCSI_UFSHCD, CONFIG_MODVERSIONS,
+#     CONFIG_ANDROID_KABI_RESERVE
+#
+#   Additional server/Podman/nftables/hwmon options enabled by this fragment
+#   (keep KMI CRC parity when targeting stock vendor/vendor_dlkm .ko modules):
+
+CONFIG_SYSVIPC=y
+CONFIG_POSIX_MQUEUE=y
+CONFIG_USER_NS=y
+CONFIG_IPC_NS=y
+CONFIG_PID_NS=y
+CONFIG_NET_NS=y
+CONFIG_UTS_NS=y
+CONFIG_CGROUP_BPF=y
+CONFIG_BPF_JIT=y
+
+CONFIG_NF_TABLES=y
+CONFIG_NF_TABLES_INET=y
+CONFIG_NF_TABLES_IPV4=y
+CONFIG_NF_TABLES_IPV6=y
+CONFIG_NF_CONNTRACK=y
+CONFIG_NF_NAT=y
+CONFIG_NFT_CT=y
+CONFIG_NFT_NAT=y
+CONFIG_NFT_MASQ=y
+CONFIG_NFT_REJECT=y
+
+CONFIG_HWMON=y

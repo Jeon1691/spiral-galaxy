@@ -38,6 +38,17 @@ class TestQemuScaffold(unittest.TestCase):
         self.assertEqual(res["geometry"]["write_window_512b"], [2099200, 18876416])
         self.assertTrue(res["spgroot1_seal"]["tamper_rejected"])
 
+    def test_dry_run_samsung_s911n_qemu_scaffold(self):
+        port = REPO_ROOT / "devices/samsung/sm-s911n/port.qemu-scaffold.json"
+        res = rqs.run_dry_run(port)
+        self.assertEqual(res["status"], "QEMU_SCAFFOLD_DRY_RUN_OK")
+        self.assertEqual(res["device_id"]["manufacturer"], "samsung")
+        self.assertEqual(res["device_id"]["model"], "SM-S911N")
+        self.assertEqual(res["port_status"], "draft")
+        self.assertEqual(res["gpt"]["partition_name"], "userdata")
+        self.assertEqual(res["geometry"]["write_window_512b"], [2099200, 18876416])
+        self.assertTrue(res["spgroot1_seal"]["tamper_rejected"])
+
     def test_outside_window_invariance_detects_post_window_mutation(self):
         port = REPO_ROOT / "devices/qemu/arm64-virt/port.json"
         profile = json.loads(port.read_text(encoding="utf-8"))

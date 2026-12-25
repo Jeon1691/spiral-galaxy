@@ -94,6 +94,7 @@ To add a new device port without touching shared Rust, C, or initramfs code, fol
 | `samsung` | `SM-G955N` | `KR` | `exynos8895` | `hardware-verified` | [Port README](devices/samsung/sm-g955n/README.md) · [R25 Baseline](docs/G955N-R25-QUALIFICATION-20261224.md) · [R27–R30 Server](docs/G955N-R27-SERVER-QUALIFICATION-20261225.md) · [R31 OTA/ACPM/Benchmark](docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md) |
 | `samsung` | `SM-G950N` | `KR` | `exynos8895` | `HOLD` (`external-report`) | [Status](devices/samsung/sm-g950n/README.md) |
 | `samsung` | `SM-G988N` | `KR` | `sm8250` | `hardware-verified` | [Port README](devices/samsung/sm-g988n/README.md) · [Qualification](docs/G988N-QUALIFICATION-20261224.md) |
+| `samsung` | `SM-S911N` | `KR` | `sm8550` | `HOLD` (`catalog-only` · QEMU scaffold) | [Port README](devices/samsung/sm-s911n/README.md) · [One UI 9.0 / BIT 8 Preflight](docs/S911N-PREFLIGHT.md) |
 | `google` | `PIXEL-10` | `GLOBAL` | `tensor-g5` | `hardware-verified` | [Port README](devices/google/pixel-10/README.md) · [Qualification](docs/PIXEL10-QUALIFICATION-20261225.md) |
 | `qemu` | `ARM64-VIRT` | `GLOBAL` | `virt-arm64` | `vm-verified` | [Zero-Hardware Reference Scaffold](devices/qemu/arm64-virt/README.md) · [QEMU Qualification](docs/QEMU-ARM64-SCAFFOLD-QUALIFICATION-20261225.md) |
 | `lenovo` | `TB350FU` | `GLOBAL` | `mt6789` | `catalog-only` (`draft` QEMU scaffold) | [MediaTek Preflight Target](devices/lenovo/tb350fu/README.md) · [QEMU Qualification](docs/QEMU-ARM64-SCAFFOLD-QUALIFICATION-20261225.md) |

@@ -483,4 +483,21 @@ fn validates_qemu_arm64_virt_and_mediatek_qemu_scaffold_profiles() {
     let mut bad_mtk = mtk_port;
     bad_mtk.status = PortStatus::HardwareVerified;
     assert!(bad_mtk.validate_against_catalog(&catalog).is_err());
+
+    // 3. Samsung Galaxy S23 (SM-S911N, sm8550) HOLD / draft QEMU scaffold
+    let s23_cat = catalog.exact(&id("samsung", "SM-S911N", "KR")).unwrap();
+    assert_eq!(s23_cat.soc, "sm8550");
+    assert_eq!(s23_cat.native_debian.level, EvidenceLevel::CatalogOnly);
+
+    let s23_port =
+        PortProfile::from_file(&root.join("devices/samsung/sm-s911n/port.qemu-scaffold.json"))
+            .unwrap();
+    assert_eq!(s23_port.status, PortStatus::Draft);
+    s23_port.validate_against_catalog(&catalog).unwrap();
+    assert_eq!(s23_port.write_window_sectors(), (2099200, 18876416));
+
+    // Must fail closed if falsely promoted to hardware-verified while bootloader is locked (HOLD)
+    let mut bad_s23 = s23_port;
+    bad_s23.status = PortStatus::HardwareVerified;
+    assert!(bad_s23.validate_against_catalog(&catalog).is_err());
 }

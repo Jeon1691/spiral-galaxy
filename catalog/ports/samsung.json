@@ -59,6 +59,23 @@
       "identity_sources": [
         "https://www.samsung.com/sec/support/model/SM-G988NZAAKOD/"
       ]
+    },
+    {
+      "id": {
+        "manufacturer": "samsung",
+        "model": "SM-S911N",
+        "market": "KR"
+      },
+      "family": "galaxy-s23",
+      "soc": "sm8550",
+      "arch": "aarch64",
+      "native_debian": {
+        "level": "catalog-only",
+        "sources": []
+      },
+      "identity_sources": [
+        "https://www.samsung.com/sec/smartphones/galaxy-s23/"
+      ]
     }
   ]
 }
