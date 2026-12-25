@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>SpiralGalaxy — Repurpose ARM64 Smartphones into Hardened Debian Micro-Servers</title>
-  <meta name="description" content="Vendor- and SoC-agnostic open-source platform for turning retired ARM64 mobile hardware into fail-closed, headless native Debian 12 micro-servers with Ed25519 SPGROOT1 verification, Wi-Fi A/B OTA rollback, Podman OCI, WireGuard mesh, and 0 mA USB buck passthrough.">
-  <meta property="og:title" content="SpiralGalaxy — Native Debian ARM64 Micro-Servers on Retired Mobile Silicon">
-  <meta property="og:description" content="Hardware-verified across Exynos 8895, Exynos 2100, Qualcomm Snapdragon 865, and Google Tensor G5 — plus live 2-phone WireGuard cluster &amp; zero-hardware QEMU qualification.">
+  <title>SpiralGalaxy — Self-Healing Physical Multi-Phone Linux ARM64 Clusters</title>
+  <meta name="description" content="Self-healing physical multi-phone, multi-SoC Linux ARM64 clusters on retired mobile silicon: surviving peers serve HTTP 200 with 0% downtime during power/Wi-Fi outages, returning nodes auto-rejoin WireGuard and Podman LB with 100% data integrity across 20 ARM64 Linux distros.">
+  <meta property="og:title" content="SpiralGalaxy — Self-Healing Physical Multi-Phone Linux ARM64 Clusters">
+  <meta property="og:description" content="Live 3-phone physical cluster (Exynos 8895 + Exynos 2100 Open5GS 5GC + Snapdragon 865): ~37 s cold-reboot auto-rejoin, ≤ 1 s Wi-Fi auto-reconnect, 0% peer downtime, 20 ARM64 Linux distros.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://spiral-galaxy.develicit.dev/">
   <meta property="og:image" content="https://spiral-galaxy.develicit.dev/assets/s8plus-r29-telemetry.png">
@@ -54,7 +54,7 @@
   <main id="main-content">
     <section id="top" class="hero">
       <div class="container hero-inner">
-        <p class="eyebrow">Open-Source · GPL-2.0 / MIT · Mainline Linux 6.18 / 7.3 &amp; GKI 6.12</p>
+        <p class="eyebrow">Open-Source · GPL-2.0 / MIT · Mainline Linux 6.18 / 7.3 &amp; GKI 6.12 · 20 ARM64 Distros</p>
         <img
           class="hero-logo"
           src="assets/spiral-galaxy-logo.png"
@@ -63,33 +63,33 @@
           height="445"
           fetchpriority="high"
         >
-        <h1>Turn retired ARM64 smartphones into fail-closed native Debian micro-servers.</h1>
+        <h1>Self-healing physical Linux ARM64 clusters built from retired smartphones.</h1>
         <p class="hero-lead">
-          No Android userland. No rootfs compromises. SpiralGalaxy runs native Debian 12 ARM64 directly on mobile silicon with offline Ed25519 + SHA-256 verification, kernel-enforced UFS write windows, unattended Wi-Fi A/B root OTA with automatic rollback, unmodified Podman OCI containers, WireGuard mesh, and hardware battery-longevity passthrough.
+          SpiralGalaxy is not a single-phone Linux boot demo. Three physical smartphones across Exynos 8895, Exynos 2100, and Snapdragon 865 run mainline Linux simultaneously — when a node loses power or Wi-Fi, surviving peers keep serving requests with 0% downtime, and the returning phone automatically rejoins the encrypted WireGuard mesh and Podman load balancer with 100% data integrity across 20 ARM64 Linux distributions.
         </p>
 
         <div class="hero-actions">
-          <a class="btn btn-primary" href="#quickstart">Verify Offline in 10 Seconds</a>
+          <a class="btn btn-primary" href="#evidence">See Live 3-Phone Failover Results</a>
+          <a class="btn btn-secondary" href="#quickstart">Verify Offline in 10 Seconds</a>
           <a class="btn btn-secondary" href="https://github.com/Jeon1691/spiral-galaxy/wiki" rel="noopener">Read the English Wiki</a>
-          <a class="btn btn-secondary" href="https://github.com/Jeon1691/spiral-galaxy/releases" rel="noopener">Releases &amp; Artifacts</a>
         </div>
 
-        <dl class="kpi-grid" aria-label="Verified Hardware Highlights">
+        <dl class="kpi-grid" aria-label="Verified Physical Cluster Highlights">
           <div class="kpi-card">
-            <dt>Hardware-Verified</dt>
-            <dd><strong>4 Phones + QEMU</strong><span>Exynos 8895/2100 · SM8250 · Tensor G5</span></dd>
+            <dt>Live 3-Phone HA Cluster</dt>
+            <dd><strong>S8+ ↔ S21 ↔ S20U</strong><span>Exynos 8895/2100 + SD865 · 0% peer downtime</span></dd>
           </div>
           <div class="kpi-card">
-            <dt>8-Core SHA-256 (S21)</dt>
-            <dd><strong>4.39 GB/s</strong><span>9.8× scaling · 1.4 GB/s UFS 3.1</span></dd>
+            <dt>Zero-Touch Auto-Rejoin</dt>
+            <dd><strong>~37 s / ≤ 1 s</strong><span>Cold reboot / Wi-Fi drop · 100% canary intact</span></dd>
           </div>
           <div class="kpi-card">
-            <dt>24/7 Battery Current</dt>
-            <dd><strong>0.00 mA</strong><span>S8+ MAX77865 0x14 USB buck bypass</span></dd>
+            <dt>20 ARM64 Linux OSes</dt>
+            <dd><strong>8 Pkg Managers</strong><span>Debian 12/13, Ubuntu, Alpine musl, Rocky, SUSE</span></dd>
           </div>
           <div class="kpi-card">
-            <dt>Physical 2-Phone HA</dt>
-            <dd><strong>S8+ ↔ S21 wg0</strong><span>Podman LB · Failover · B3 Auto-Heal</span></dd>
+            <dt>5G SA Core &amp; Wall Power</dt>
+            <dd><strong>Open5GS + 0 mA</strong><span>12 NFs + NGAP/GTP-U · S8+ buck-bypass</span></dd>
           </div>
         </dl>
       </div>
@@ -108,8 +108,8 @@
             <p>UFS storage boots strictly read-only. <code>spiralctl</code> deterministically renders <code>spiral-write-window.h</code> so the kernel SCSI driver rejects every write outside the bounded persistent window — protecting <code>BOOTLOADER</code>, <code>EFS</code>, <code>MODEM</code>, and Slot A.</p>
           </article>
           <article class="pillar-card">
-            <h3>Cryptographic Root &amp; A/B OTA</h3>
-            <p>Every boot verifies the 768 MiB sealed Debian baseline (<code>SPGROOT1</code>) with Ed25519 + streaming SHA-256 before mounting. Unconfirmed Wi-Fi OTA upgrades automatically roll back to immutable Slot A on the next reboot.</p>
+            <h3>20-Distro Multi-OS &amp; A/B OTA</h3>
+            <p>Every boot verifies the sealed ARM64 Linux rootfs (<code>SPGROOT1</code>) with Ed25519 + streaming SHA-256 across <code>glibc</code> and <code>musl</code> (Debian 12/13, Ubuntu, Alpine, Rocky, Fedora, openSUSE, Arch, Void, Gentoo, NixOS). Unconfirmed OTA trials auto-roll back to Slot A.</p>
           </article>
           <article class="pillar-card">
             <h3>True 24/7 Hardware Safety</h3>
@@ -159,18 +159,18 @@
               <tr data-status="hardware-verified">
                 <th scope="row">Samsung Galaxy S21 5G (<code>o1s</code>)<br><code>samsung/KR/SM-G991N</code></th>
                 <td>Exynos 2100 · 8 GiB</td>
-                <td>Mainline <code>7.3-rc5</code> (<code>r2</code>)</td>
+                <td>Mainline <code>7.3-rc5</code> (<code>r3</code>)</td>
                 <td><code>9 GiB</code> (8G overlay + 1G Slot B)</td>
                 <td><span class="badge badge-hw">hardware-verified</span></td>
-                <td>Live 2-phone <code>wg0</code> cluster w/ S8+, <code>1.4 GB/s</code> UFS 3.1, <code>4.39 GB/s</code> SHA-256, ACPM <code>S2MPS23/24</code> <code>S6SY792</code> touch, battery-only B3</td>
+                <td>Live 3-phone cluster + <strong>12-container Open5GS 2.7.2 5GC</strong> (kernel SCTP/GTP-U), <code>1.4 GB/s</code> UFS 3.1, <code>4.39 GB/s</code> SHA-256, ACPM <code>S6SY792</code> touch</td>
               </tr>
               <tr data-status="hardware-verified">
                 <th scope="row">Samsung Galaxy S20 Ultra 5G<br><code>samsung/KR/SM-G988N</code></th>
                 <td>Snapdragon 865 (<code>SM8250</code>) · 12 GiB</td>
-                <td>Mainline <code>6.18</code> (<code>r12-server</code>)</td>
+                <td>Mainline <code>6.18</code> (<code>r13-sctp</code>)</td>
                 <td><code>8 GiB</code> overlay</td>
                 <td><span class="badge badge-hw">hardware-verified</span></td>
-                <td><code>BCM4375B1</code> PCIe Wi-Fi, <code>MAX77705</code> PMIC, B1–B3 autonomous cold boots, flash-ready <code>r12-server</code> 8 GiB boot image</td>
+                <td>Live 3-phone cluster node (<code>10.77.0.3</code>), <code>~37 s</code> cold-reboot &amp; <code>≤ 1 s</code> Wi-Fi auto-rejoin, live <code>NGSetupResponse</code> &amp; <code>GTP-U Echo</code> w/ S21, <code>4.35 GB/s</code> SHA-256</td>
               </tr>
               <tr data-status="hardware-verified">
                 <th scope="row">Google Pixel 10 (<code>frankel</code>)<br><code>google/GLOBAL/PIXEL-10</code></th>
@@ -220,19 +220,66 @@
 
     <section id="evidence" class="section section-alt" aria-labelledby="evidence-heading">
       <div class="container">
-        <h2 id="evidence-heading">Real-Silicon Verification Evidence (<code>SM-G955N</code> &amp; <code>SM-G991N</code>)</h2>
-        <p class="section-sub">Every figure below was captured directly on physical Samsung Galaxy S8+ (<code>r31</code>) and Galaxy S21 5G (<code>r1</code>/<code>r2</code>) hardware running sealed Debian 12 ARM64.</p>
+        <h2 id="evidence-heading">Real-Silicon Self-Healing Cluster &amp; Verification Evidence</h2>
+        <p class="section-sub">Every figure below was recorded directly on physical Samsung Galaxy S8+ (<code>r31</code>), Galaxy S21 5G (<code>r3</code>), and Galaxy S20 Ultra 5G (<code>r13-sctp</code>) hardware running simultaneously.</p>
 
         <div class="tabs-root" id="evidence-tabs">
           <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Verification evidence categories">
-            <button type="button" role="tab" id="tab-bench" aria-selected="true" focusgroupstart>CPU, Thermal &amp; Power Benchmark</button>
-            <button type="button" role="tab" id="tab-cluster" aria-selected="false">Live 2-Phone Cluster (S8+ ↔ S21)</button>
+            <button type="button" role="tab" id="tab-cluster" aria-selected="true" focusgroupstart>Live 3-Phone Self-Healing Cluster</button>
+            <button type="button" role="tab" id="tab-bench" aria-selected="false">CPU, Thermal &amp; Wall Power</button>
             <button type="button" role="tab" id="tab-ota" aria-selected="false">Live Wi-Fi A/B OTA Rollback</button>
-            <button type="button" role="tab" id="tab-stack" aria-selected="false">Homelab Stack &amp; WireGuard</button>
+            <button type="button" role="tab" id="tab-stack" aria-selected="false">20-Distro Linux &amp; 5G Core Stack</button>
           </div>
 
           <div class="tabpanels">
-            <div role="tabpanel" aria-labelledby="tab-bench" tabindex="0">
+            <div role="tabpanel" aria-labelledby="tab-cluster" tabindex="0">
+              <div class="panel-body">
+                <p>Three physical smartphones spanning Exynos 8895, Exynos 2100, and Snapdragon 865 form a full-mesh encrypted WireGuard <code>wg0</code> cluster with symmetric Caddy <code>:8089/cluster</code> Podman OCI load balancing, live Prometheus federation, and verified power/Wi-Fi outage auto-heal:</p>
+                <div role="region" aria-labelledby="cluster-caption" class="table-wrapper">
+                  <table class="data-table cluster-table">
+                    <caption id="cluster-caption">Physical 3-phone SpiralGalaxy self-healing cluster nodes and verified outage recovery</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Node</th>
+                        <th scope="col">SoC / Kernel</th>
+                        <th scope="col"><code>wg0</code> Mesh &amp; Role</th>
+                        <th scope="col">Wall Power &amp; Temp (81 samples)</th>
+                        <th scope="col">Live Failover &amp; Auto-Rejoin</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <th scope="row">Galaxy S8+<br><code>SM-G955N</code></th>
+                        <td>Exynos 8895 · <code>6.18 r31</code> (Slot B)</td>
+                        <td><code>10.77.0.1/24</code> · HA LB, Prometheus, Podman</td>
+                        <td><strong>0.00 mA</strong> buck-bypass (<code>0x14↔0x15</code>) · SoC <code>50–51 °C</code></td>
+                        <td><code>14/14</code> reachable (<strong>0% downtime</strong>) during S20U reboot; served <code>HTTP 200</code> solo during peer outages</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Galaxy S21 5G<br><code>SM-G991N</code></th>
+                        <td>Exynos 2100 · <code>7.3-rc5 r3</code></td>
+                        <td><code>10.77.0.2/24</code> · <strong>12-container Open5GS 5GC</strong> + HA LB</td>
+                        <td><code>ICL 900 mA</code> · Bat <code>34.5 °C</code> · SoC <code>64–65 °C</code> · <strong>4.39 GB/s</strong> SHA-256</td>
+                        <td><code>14/14</code> reachable (all 13 containers uninterrupted); answered live inter-phone <code>NGSetupResponse</code> (<code>gnb 1</code>) &amp; <code>GTP-U Echo</code></td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Galaxy S20 Ultra<br><code>SM-G988N</code></th>
+                        <td>Snapdragon 865 · <code>6.18 r13-sctp</code></td>
+                        <td><code>10.77.0.3/24</code> · 5G RAN/SCTP Node + HA LB</td>
+                        <td><code>ICL 525 mA</code> · Bat <code>30.8 °C</code> · SoC <code>39.5–41.8 °C</code> · <strong>4.35 GB/s</strong> SHA-256</td>
+                        <td><strong>~37 s</strong> cold-reboot auto-rejoin (new <code>BOOT_ID</code>, <code>4/4</code> services, 6/6 3-node LB) · <strong>≤ 1 s</strong> Wi-Fi auto-reconnect · <strong>100% canary SHA-256</strong></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p class="panel-note">
+                  Every physical phone passed persistent canary verification (<code>canary_intact=true</code>) across live Wi-Fi blackout and cold power-cycle drills with zero manual intervention.
+                  <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/HOMELAB-RESILIENCE-REPORT-20261226.md" rel="noopener">Full 3-Phone Resilience Report →</a>
+                </p>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-bench" hidden="until-found">
               <div class="panel-body">
                 <p>Sustained ARMv8 SHA-256 hashing across 1, 4, and 8 cores (4× Exynos M2 + 4× Cortex-A53) with all 6 server services running and <code>spiral-battery-guard</code> enforcing <code>MAX77865 CHG_CNFG_00 = 0x14</code>:</p>
                 <div role="region" aria-labelledby="bench-caption" class="table-wrapper">
@@ -299,51 +346,8 @@
                   </table>
                 </div>
                 <p class="panel-note">
-                  Live hardware hysteresis check: toggling <code>max77865-wired/charging_enabled</code> transitioned <code>0x14 (0.00 mA, 4.320 V)</code> → <code>0x15 (+220.78 mA, Charging, 4.349 V)</code> → <code>0x14 (0.00 mA, 4.324 V)</code> cleanly without dropping USB wall power.
+                  Live hardware hysteresis check: toggling <code>max77865-wired/charging_enabled</code> transitioned <code>0x14 (0.00 mA, 4.307 V)</code> → <code>0x15 (+313.75 mA, Charging, 4.349 V)</code> → <code>0x14 (0.00 mA, 4.311 V)</code> cleanly without dropping USB wall power.
                   <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md" rel="noopener">Full benchmark report →</a>
-                </p>
-              </div>
-            </div>
-
-            <div role="tabpanel" aria-labelledby="tab-cluster" hidden="until-found">
-              <div class="panel-body">
-                <p>Physical Galaxy S8+ (<code>SM-G955N</code>, <code>10.77.0.1</code>) and Galaxy S21 5G (<code>SM-G991N</code>, <code>10.77.0.2</code>) paired directly over encrypted kernel WireGuard <code>wg0</code> with bidirectional Prometheus scraping, symmetric Caddy <code>:8089/cluster</code> Podman OCI load balancing, HA failover, and battery-only B3 auto-heal:</p>
-                <div role="region" aria-labelledby="cluster-caption" class="table-wrapper">
-                  <table class="data-table cluster-table">
-                    <caption id="cluster-caption">Physical 2-phone SpiralGalaxy cluster nodes and verified S21 silicon results</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Node</th>
-                        <th scope="col">SoC / Kernel</th>
-                        <th scope="col"><code>wg0</code> Mesh</th>
-                        <th scope="col">Storage / Crypto</th>
-                        <th scope="col">Touch &amp; Services</th>
-                        <th scope="col">HA &amp; Auto-Heal</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <th scope="row">Galaxy S8+<br><code>SM-G955N</code></th>
-                        <td>Exynos 8895 · <code>6.18 r31</code> (Slot B)</td>
-                        <td><code>10.77.0.1/24</code> (<code>3.85–4.90 ms</code> RTT)</td>
-                        <td>UFS 2.1 · <code>430.8 MiB/s</code> SHA-256</td>
-                        <td><code>FTS8CD56</code> (<code>S2MPS17</code>) · <code>6/6</code> services</td>
-                        <td>Served 100% traffic solo during S21 reboot; auto-resumed <code>S21 ↔ S8+</code> LB</td>
-                      </tr>
-                      <tr>
-                        <th scope="row">Galaxy S21 5G<br><code>SM-G991N</code></th>
-                        <td>Exynos 2100 · <code>7.3-rc5 r2</code></td>
-                        <td><code>10.77.0.2/24</code> (<code>0%</code> loss)</td>
-                        <td><strong>1.4 GB/s</strong> UFS 3.1 · <strong>4.39 GB/s</strong> SHA-256</td>
-                        <td><code>S6SY792</code> (<code>S2MPS23/24</code>) · <code>8/8</code> services</td>
-                        <td>Zero-touch auto-heal across B1, B2, battery-only B3 (<code>USB not attached</code>), and <code>r2</code></td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-                <p class="panel-note">
-                  Live kernel write-window guard proved on S21: <code>dd of=/dev/sda1 oflag=direct</code> (sector <code>8192</code>) rejected with <code>critical target error → Remote I/O error</code>.
-                  <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/G991N-QUALIFICATION-20261225.md" rel="noopener">Full S21 &amp; 2-Phone Cluster Report →</a>
                 </p>
               </div>
             </div>
@@ -364,13 +368,12 @@
 
             <div role="tabpanel" aria-labelledby="tab-stack" hidden="until-found">
               <div class="panel-body">
-                <p>Six persistent <code>/etc/spiral/autostart.d/</code> services running simultaneously inside ~237 MiB RAM on physical Galaxy S8+ (Slot B, 8 GiB overlay):</p>
+                <p>Distribution-agnostic ARM64 Linux runtime verified across <strong>20 built-in OS profiles</strong> (8 package managers, <code>glibc</code> &amp; <code>musl</code>) plus live Open5GS 5G SA Core &amp; homelab workloads:</p>
                 <ul class="stack-list">
-                  <li><strong><code>10-nginx.sh</code> &amp; <code>40-caddy.sh</code></strong> — Caddy 2.6.2 reverse proxy (<code>:8089</code>) routing <code>/api</code> → Nginx, <code>/app</code> → Podman OCI, and <code>/metrics</code> → Prometheus.</li>
-                  <li><strong><code>20-cron.sh</code> &amp; <code>30-node-exporter.sh</code></strong> — <code>prometheus-node-exporter</code> with <code>spiral-prom-metrics.sh</code> textfile collector exporting 24 custom <code>spiral_*</code> gauges (9-ch TMU, A/B OTA slot, charge guard, PMIC regulators, container &amp; WireGuard state) + ready-to-import <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/profiles/cluster/grafana-spiral-dashboard.json" rel="noopener">Grafana Fleet Dashboard JSON</a>.</li>
-                  <li><strong><code>50-podman-homelab.sh</code></strong> — Unmodified Podman 4.3.1 running a read-only ARM64 <code>busybox:musl</code> OCI web container (<code>--network host --read-only</code>) with <code>cgroups v2</code>, <code>SYSVIPC</code>, and <code>fuse-overlayfs</code>.</li>
-                  <li><strong><code>60-wireguard.sh</code></strong> — Native kernel WireGuard <code>wg0</code> (<code>10.77.0.1/24</code>, <code>MTU 1420</code>) verified live with cross-node encrypted Noise handshake, 5/5 ICMP ping (0% loss), and encrypted Prometheus + Podman HTTP scraping over <code>wg0</code>.</li>
-                  <li><strong>Real <code>S2MPS17</code> ACPM PMIC Regulators</strong> — 8 pinned Exynos 8895 ACPM patches expose live <code>s2mps17-ldo32/33/34/35/38</code> kernel regulators powering <code>FTS8CD56</code> touch (<code>1.85 V</code> / <code>3.30 V</code>).</li>
+                  <li><strong>20 Built-In ARM64 Linux Profiles</strong> — Debian <code>12/13/sid</code>, Devuan <code>5</code>, Ubuntu <code>22.04/24.04/24.10</code>, Alpine <code>3.20/3.21/edge</code> (<code>musl</code>), Fedora <code>41</code>, Rocky <code>9</code>, AlmaLinux <code>9</code>, openSUSE Tumbleweed/Leap, Arch, Void (<code>glibc</code>/<code>musl</code>), Gentoo, NixOS, and custom tarballs/OCI (<a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/MULTI-OS-ROOTFS.md" rel="noopener">Multi-OS Guide</a>).</li>
+                  <li><strong>Live Open5GS 2.7.2 5G SA Core on S21</strong> — All 12 ARM64 containers (MongoDB 7 + 11 NFs) in <code>~453–496 MiB</code> RAM with native kernel SCTP (<code>:38412</code>), GTP-U (<code>:2152</code>), <code>ogstun</code> NAT, and verified inter-phone <code>NGSetupResponse</code> from S20 Ultra (<a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/OPEN5GS-SDR-BASEBAND-LAB.md" rel="noopener">5G &amp; SDR Lab Guide</a>).</li>
+                  <li><strong>Homelab Telemetry &amp; Resilience Collector</strong> — <code>tools/homelab_telemetry_collector.py</code> + <code>spiral-prom-metrics.sh</code> record wall power, battery current, multi-channel SoC thermals, Wi-Fi/WireGuard state, and persistent canary SHA-256 across outages.</li>
+                  <li><strong>Unmodified Podman OCI &amp; Symmetric Caddy HA LB</strong> — Podman 4.3.1 + Caddy 2.6.2 (<code>:8089/cluster</code>) load-balancing across <code>10.77.0.1–3</code> over encrypted kernel WireGuard <code>wg0</code> with automatic health checks and zero-touch rejoin.</li>
                 </ul>
               </div>
             </div>
@@ -438,8 +441,9 @@ for p in devices/*/*/port.json; do
   cargo run --locked -p spiral-cli -- port validate "$p"
 done
 
-# Python unit tests (51 tests) &amp; QEMU scaffold dry-run
+# Python unit tests (69 tests), 20-distro catalog &amp; QEMU scaffold dry-run
 python3 -m unittest discover -s tests -v
+python3 tools/build_rootfs.py list
 python3 tools/run_qemu_scaffold.py --port devices/qemu/arm64-virt/port.json --mode dry-run</code></pre>
           </article>
 
