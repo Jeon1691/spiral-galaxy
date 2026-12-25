@@ -1,0 +1,63 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Example /etc/spiral/autostart.d/50-podman-homelab.sh service script.
+# Runs a lightweight ARM64 OCI container via Podman using net=host (no rootless
+# pasta/slirp overhead) bound strictly to loopback for reverse-proxying via Caddy.
+set -eu
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+NAME="${SPIRAL_POD_NAME:-spiral-homelab-http}"
+IMAGE="${SPIRAL_POD_IMAGE:-docker.io/library/busybox:musl}"
+PORT="${SPIRAL_POD_PORT:-8090}"
+WEBROOT="${SPIRAL_POD_WEBROOT:-/var/lib/spiral-homelab/www}"
+
+mkdir -p "$WEBROOT"
+if [ ! -f "$WEBROOT/index.html" ]; then
+  cat > "$WEBROOT/index.html" <<'HTML'
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>SpiralGalaxy ARM64 Homelab Container</title></head>
+<body>
+<h1>SpiralGalaxy Podman OCI Workload</h1>
+<p>Running natively on a repurposed ARM64 smartphone with sealed SPGROOT1 rootfs and bounded 8 GiB ext4 overlay.</p>
+</body>
+</html>
+HTML
+fi
+
+case "${1:-start}" in
+  start)
+    if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$NAME"; then
+      echo "running ($NAME)"
+      exit 0
+    fi
+    podman rm -f "$NAME" >/dev/null 2>&1 || true
+    podman run -d --name "$NAME" \
+      --network host \
+      --read-only \
+      -v "$WEBROOT:/www:ro" \
+      "$IMAGE" \
+      httpd -f -p "127.0.0.1:${PORT}" -h /www >/dev/null
+    echo "started ($NAME on 127.0.0.1:${PORT})"
+    ;;
+  stop)
+    podman rm -f "$NAME" >/dev/null 2>&1 || true
+    echo "stopped ($NAME)"
+    ;;
+  restart)
+    "$0" stop
+    "$0" start
+    ;;
+  status)
+    if podman ps --format '{{.Names}} {{.Status}}' 2>/dev/null | grep -q "^${NAME} "; then
+      podman ps --format 'running ({{.Names}}: {{.Status}})' --filter "name=^${NAME}$"
+      exit 0
+    fi
+    echo "stopped"
+    exit 3
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|status}" >&2
+    exit 64
+    ;;
+esac

@@ -3,7 +3,7 @@
 #define SPIRAL_WRITE_WINDOW_H
 /* Linux block request positions are 512-byte sectors, including on 4K UFS. */
 #define SPIRAL_DATA_FIRST 12053504ULL
-#define SPIRAL_DATA_LIMIT 28830720ULL
+#define SPIRAL_DATA_LIMIT 30927872ULL
 static inline int spiral_data_window(unsigned long long pos,
                                      unsigned long long nr)
 {

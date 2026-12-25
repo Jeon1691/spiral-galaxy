@@ -33,7 +33,8 @@ setup_wifi() (
     while ! wpa_cli -p "$private/wpa" -i wlan0 status | busybox grep -qx 'wpa_state=COMPLETED'; do
         n=$((n+1)); [ "$n" -lt 35 ] || exit 77; sleep 1
     done
-    busybox ip -6 addr add "${SPIRAL_WIFI_IPV6}/64" dev wlan0 || exit 78
+    busybox ip -6 addr replace "${SPIRAL_WIFI_IPV6}/64" dev wlan0 2>/dev/null || \
+        busybox ip -6 addr add "${SPIRAL_WIFI_IPV6}/64" dev wlan0 2>/dev/null || :
     n=0
     while [ "$n" -lt 15 ]; do
         if busybox ip -6 addr show dev wlan0 | busybox grep "${SPIRAL_WIFI_IPV6}/" | busybox grep -qv tentative; then
@@ -42,7 +43,12 @@ setup_wifi() (
         n=$((n + 1))
         sleep 1
     done
-    dropbear -w -s -j -k -T 3 -p "[${SPIRAL_WIFI_IPV6}%wlan0]:${SPIRAL_SSH_PORT}" -P "$private/dropbear-wlan.pid" -r /run/host-ed25519 || exit 79
+    n=0
+    until dropbear -w -s -j -k -T 3 -p "[${SPIRAL_WIFI_IPV6}%wlan0]:${SPIRAL_SSH_PORT}" -P "$private/dropbear-wlan.pid" -r /run/host-ed25519; do
+        n=$((n + 1))
+        [ "$n" -lt 8 ] || exit 79
+        sleep 1
+    done
     report wifi "WIFI_CONNECTED LINK_LOCAL_ONLY ${SPIRAL_WIFI_IPV6}"
     [ -x /usr/bin/spiral-debian-server ] && /usr/bin/spiral-debian-server &
 )

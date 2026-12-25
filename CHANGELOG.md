@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **Live Physical Wi-Fi Signed A/B Root OTA & Automatic Rollback (`SM-G955N` `r31`, [`docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md`](docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md))**:
+  - Upgraded `runtime/initramfs-common/usr/bin/spiral-autostart-from-userdata`, `spiral-ota-apply`, `spiral-ota-confirm`, and `spiral-debian-server` with JBD2-safe early-boot A/B slot selection, automatic fail-closed fallback to immutable Slot A, partition-offset read-only loopback `SPGROOT1` verification, and read-only `/run/spiral-diag` + `/var/lib/spiral-ota` bind mounts inside Debian.
+  - Expanded `devices/samsung/sm-g955n/port.json` and `spiral-write-window.h` to `9 GiB` (`[1 GiB, 10 GiB)`: `8 GiB` ext4 overlay + `1 GiB` Slot-B OTA bay while keeping Slot A permanently kernel read-only).
+  - Verified live across QEMU (5 cold boots + byte-exact outside-window invariance) and physical Galaxy S8+ (`BOOT_COUNT 16 → 21`): offline Ed25519 signing → Wi-Fi `spiral-ota-apply` → Slot B `TRIAL` → unconfirmed reboot **automatic rollback to Slot A (`MODE=ROLLBACK_TO_ACTIVE`)** → re-stage → `spiral-ota-confirm` → permanent Slot B `CONFIRMED`.
+- **`spiral-drm-ui` v2 (`runtime/drm-ui/spiral-drm-ui.c`)**:
+  - Added 5th **`[SVCS]`** tab (autostart services, Podman OCI containers, A/B OTA active/pending slot, and 12-channel `hwmon` thermal bars), **`[NET]`** LAN IPv4 + WireGuard `wg0` status, and **`[POWER]`** 60-sample live Temp/SoC sparklines, PMIC regulator count, and tappable AMOLED software luminance dimmer (`[DIM: 100%/60%/30%]`).
+- **Real Exynos 8895 `S2MPS17` ACPM PMIC Regulators (`UPSTREAM-PATCHES.json`)**:
+  - Pinned 8 upstream `S2MPS17` ACPM patches (`0082`, `0084`, `0085`, `0088`, `0142`, `0143`, `0145`, `0149`) and verified live `s2mps17-ldo32/33/34/35/38` regulators powering `FTS8CD56` touch (`1.85 V` / `3.30 V`) on physical `SM-G955N` `r31`.
+- **Homelab Observability & Podman Workload Templates (`profiles/server/`, `profiles/cluster/`, `tests/test_prom_grafana.py`)**:
+  - Added [`profiles/server/spiral-prom-metrics.sh`](profiles/server/spiral-prom-metrics.sh) Prometheus `node_exporter` textfile collector (`24` live `spiral_*` metrics verified on physical `SM-G955N`), [`profiles/cluster/grafana-spiral-dashboard.json`](profiles/cluster/grafana-spiral-dashboard.json) fleet dashboard, and [`profiles/server/spiral-podman-homelab.sh.example`](profiles/server/spiral-podman-homelab.sh.example).
+- **Physical Benchmarks & Live WireGuard `wg0` Mesh**:
+  - Verified live cross-node encrypted kernel WireGuard `wg0` mesh (`10.77.0.1 ↔ 10.77.0.2`, 0% packet loss, Prometheus + Podman scraping over `wg0`), 9-channel Exynos 8895 CPU/thermal scaling (`59.22 → 231.98 → 430.78 MiB/s`, `7.27×`, `46–59.43 °C`, `0.00 mA` USB buck passthrough), and live `MAX77865` `0x14 ↔ 0x15` charge-guard transitions (`0.00 mA ↔ +220.78 mA ↔ 0.00 mA`).
+
+### Fixed
+- **Wi-Fi IPv6 DAD Race on Fast Reboots (`runtime/initramfs-common/usr/bin/spiral-ram-supervisor`)**: Hardened `setup_wifi()` with `ip -6 addr replace`, 15-second non-`tentative` DAD polling, and 8-attempt `dropbear` retry loop after isolating `WIFI_UNAVAILABLE_STAGE_79` during physical multi-reboot OTA testing.
+
 ## [0.2.0] - 2026-12-25
 
 Major feature release transforming SpiralGalaxy into a complete **24/7 native Debian 12 ARM64 micro-server, container host, and multi-device platform**, verified live on physical **Samsung Galaxy S8+ (`SM-G955N` `r27`/`r28`/`r29`)** and offline across **QEMU ARM64 `virt` (`vm-verified`)** and **MediaTek `mt6789` (`draft`)**.

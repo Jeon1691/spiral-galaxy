@@ -155,6 +155,30 @@
       "sha256": "dd852824571a63a967c4c80e59c227c408bd4f39f8186d0c609163089a971dc3"
     },
     {
+      "name": "0082-mainline-sm-g955n-acpm-layout-probe.patch",
+      "repo_path": "patches/proposals/0082-mainline-sm-g955n-acpm-layout-probe.patch",
+      "target": "linux-6.18",
+      "sha256": "bcb99269b09fbf9b459c4fbf028049affab034d7aa2fcae78a972caf8122f2d4"
+    },
+    {
+      "name": "0084-mainline-sm-g955n-acpm-pmic-read.patch",
+      "repo_path": "patches/proposals/0084-mainline-sm-g955n-acpm-pmic-read.patch",
+      "target": "linux-6.18",
+      "sha256": "dbf3ffb3df7f71fb65e3b97fc1b7ecdcc8c228849f5543636213706ae77561b2"
+    },
+    {
+      "name": "0085-mainline-sm-g955n-peripheral-regulators.patch",
+      "repo_path": "patches/proposals/0085-mainline-sm-g955n-peripheral-regulators.patch",
+      "target": "linux-6.18",
+      "sha256": "a65855c07a3d9855935a007a9f60014440d8d15be89a3c5d2e61749a4af028ae"
+    },
+    {
+      "name": "0088-mainline-sm-g955n-rtcbuf-enable.patch",
+      "repo_path": "patches/proposals/0088-mainline-sm-g955n-rtcbuf-enable.patch",
+      "target": "linux-6.18",
+      "sha256": "9f5eda8f391797004f6efcb5c1c2450c9b61f76b451d69aa5a25294bc156e5f9"
+    },
+    {
       "name": "0093-mainline-exynos8895-ufs-suspend-isolation.patch",
       "repo_path": "patches/proposals/0093-mainline-exynos8895-ufs-suspend-isolation.patch",
       "target": "linux-6.18",
@@ -179,10 +203,34 @@
       "sha256": "af1da36537826f742df2adf4871f53e3939534cc4791b82d0a2b0f218c696662"
     },
     {
+      "name": "0142-mainline-sm-g955n-sd-nfc-rail-readback.patch",
+      "repo_path": "patches/proposals/0142-mainline-sm-g955n-sd-nfc-rail-readback.patch",
+      "target": "linux-6.18",
+      "sha256": "d898e032e0f152952a66c0688f9c0e282e3c9ef072ef3e9d5649af37e61ceef9"
+    },
+    {
+      "name": "0143-mainline-sm-g955n-microsd-2v8.patch",
+      "repo_path": "patches/proposals/0143-mainline-sm-g955n-microsd-2v8.patch",
+      "target": "linux-6.18",
+      "sha256": "57f6f20f73e7d3fede1ad11374cb228afc453d9e200e151d8fb32eb7c63090a2"
+    },
+    {
+      "name": "0145-mainline-sm-g955n-shared-nfc-optical-io-rail.patch",
+      "repo_path": "patches/proposals/0145-mainline-sm-g955n-shared-nfc-optical-io-rail.patch",
+      "target": "linux-6.18",
+      "sha256": "b4d636b081d65f3369a8dd5f373df6aae96d6b1ec67088b73347732103185e8a"
+    },
+    {
       "name": "0148-mainline-sm-g955n-battery-charge-status.patch",
       "repo_path": "patches/proposals/0148-mainline-sm-g955n-battery-charge-status.patch",
       "target": "linux-6.18",
       "sha256": "8c6d01356a273526ceb89f8d1ccbecf3c1ccd1495225bc44404c4657ed31cdde"
+    },
+    {
+      "name": "0149-mainline-sm-g955n-touch-acpm-rails.patch",
+      "repo_path": "patches/proposals/0149-mainline-sm-g955n-touch-acpm-rails.patch",
+      "target": "linux-6.18",
+      "sha256": "d7c44e13ef098657d402c75879a1a6965389a3083c2bff26a931c55fffa7cba9"
     },
     {
       "name": "0153-mainline-sm-g955n-battery-current.patch",

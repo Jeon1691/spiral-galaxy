@@ -67,7 +67,17 @@ mountpoint_ok "$overlay/dev/pts" || mount -t devpts -o gid=5,mode=620,ptmxmode=0
 busybox mkdir -m 1777 -p "$overlay/dev/shm" 2>/dev/null || :
 mountpoint_ok "$overlay/dev/shm" || mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$overlay/dev/shm" >> "$log" 2>&1 || :
 mountpoint_ok "$overlay/run"  || mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$overlay/run" >> "$log" 2>&1 || :
-busybox mkdir -m 0755 -p "$overlay/run/sshd" "$overlay/run/lock" >> "$log" 2>&1 || :
+busybox mkdir -m 0755 -p "$overlay/run/sshd" "$overlay/run/lock" "$overlay/run/spiral-diag" "$overlay/run/spiral-loopback-content" >> "$log" 2>&1 || :
+if [ -d /run/spiral-diag ]; then
+  mountpoint_ok "$overlay/run/spiral-diag" || { mount --bind /run/spiral-diag "$overlay/run/spiral-diag" >> "$log" 2>&1 && mount -o remount,ro,bind "$overlay/run/spiral-diag" >> "$log" 2>&1 || :; }
+fi
+if [ -d /run/spiral-loopback-content ]; then
+  mountpoint_ok "$overlay/run/spiral-loopback-content" || { mount --bind /run/spiral-loopback-content "$overlay/run/spiral-loopback-content" >> "$log" 2>&1 && mount -o remount,ro,bind "$overlay/run/spiral-loopback-content" >> "$log" 2>&1 || :; }
+fi
+if [ -r /etc/spiral-device.conf ]; then
+  busybox cp -f /etc/spiral-device.conf "$overlay/etc/spiral-device.conf"
+  busybox chmod 644 "$overlay/etc/spiral-device.conf"
+fi
 
 # Ensure standard device node & apt/dpkg directory permissions
 busybox chmod 666 /dev/null /dev/zero /dev/urandom /dev/ptmx 2>/dev/null || :
@@ -103,7 +113,7 @@ for url in http://deb.debian.org/ http://1.1.1.1/; do
 done
 printf 'CLOCK_SYNC=%s\n' "$clock_sync" >> "$log"
 
-# 4. Provision native reboot/poweroff helpers and spiral-service CLI inside Debian
+# 4. Provision native reboot/poweroff helpers, OTA helpers, and spiral-service CLI inside Debian
 if [ -x /usr/bin/spiral-powerctl ]; then
   if [ ! -x "$overlay/usr/local/sbin/spiral-powerctl" ] || ! cmp -s /usr/bin/spiral-powerctl "$overlay/usr/local/sbin/spiral-powerctl" 2>/dev/null; then
     busybox cp -f /usr/bin/spiral-powerctl "$overlay/usr/local/sbin/spiral-powerctl"
@@ -113,6 +123,20 @@ if [ -x /usr/bin/spiral-powerctl ]; then
   busybox ln -sf /usr/local/sbin/spiral-powerctl "$overlay/usr/local/sbin/spiral-poweroff"
   [ -e "$overlay/sbin/reboot" ]   || busybox ln -sf /usr/local/sbin/spiral-powerctl "$overlay/sbin/reboot"
   [ -e "$overlay/sbin/poweroff" ] || busybox ln -sf /usr/local/sbin/spiral-powerctl "$overlay/sbin/poweroff"
+fi
+
+for helper in spiral-ota-slot spiral-ota-apply spiral-ota-confirm spiral-verify-storage-root; do
+  if [ -x "/usr/bin/$helper" ]; then
+    if [ ! -x "$overlay/usr/local/sbin/$helper" ] || ! cmp -s "/usr/bin/$helper" "$overlay/usr/local/sbin/$helper" 2>/dev/null; then
+      busybox cp -f "/usr/bin/$helper" "$overlay/usr/local/sbin/$helper"
+      busybox chmod 755 "$overlay/usr/local/sbin/$helper"
+    fi
+  fi
+done
+
+if [ -d "$priv/persist-state" ]; then
+  busybox mkdir -m 0700 -p "$priv/persist-state/ota" "$overlay/var/lib/spiral-ota" 2>/dev/null || :
+  mountpoint_ok "$overlay/var/lib/spiral-ota" || mount --bind "$priv/persist-state/ota" "$overlay/var/lib/spiral-ota" >> "$log" 2>&1 || :
 fi
 
 if [ ! -x "$overlay/usr/local/bin/spiral-service" ]; then
@@ -235,3 +259,41 @@ fi
 printf '%s\n' "$svc_summary" > /run/spiral-diag/services
 busybox chmod 644 /run/spiral-diag/services
 printf 'SERVICES=%s\n' "$svc_summary" >> "$log"
+
+# 7. Background telemetry refresher for spiral-drm-ui v2 ([SVCS] & [NET] tabs)
+refresh_diag_once() {
+  if [ -x "$overlay/usr/local/bin/spiral-service" ]; then
+    busybox chroot "$overlay" /usr/local/bin/spiral-service list 2>/dev/null > /run/spiral-diag/services-detail.tmp && \
+      busybox mv -f /run/spiral-diag/services-detail.tmp /run/spiral-diag/services-detail && \
+      busybox chmod 644 /run/spiral-diag/services-detail || :
+  fi
+  if [ -x "$overlay/usr/bin/podman" ]; then
+    busybox chroot "$overlay" /usr/bin/podman ps -a --format '{{.Names}}  {{.Status}}  ({{.Image}})' 2>/dev/null > /run/spiral-diag/containers.tmp && \
+      busybox mv -f /run/spiral-diag/containers.tmp /run/spiral-diag/containers && \
+      busybox chmod 644 /run/spiral-diag/containers || :
+  fi
+  if [ -d /sys/class/net/wg0 ]; then
+    wg_ip=$(busybox ip -4 addr show dev wg0 2>/dev/null | busybox awk '/inet / {print $2; exit}')
+    wg_op=$(busybox cat /sys/class/net/wg0/operstate 2>/dev/null || echo unknown)
+    printf 'UP %s (%s)\n' "${wg_ip:-no-ip}" "$wg_op" > /run/spiral-diag/wg0
+    busybox chmod 644 /run/spiral-diag/wg0
+  else
+    printf 'down\n' > /run/spiral-diag/wg0
+    busybox chmod 644 /run/spiral-diag/wg0
+  fi
+  if [ -x /usr/bin/spiral-ota-slot ] && [ -d "$priv/persist-state/ota" ]; then
+    ota_st=$(/usr/bin/spiral-ota-slot status "$priv/persist-state/ota/slot.state" 2>/dev/null || true)
+    if [ -n "$ota_st" ]; then
+      printf '%s\n' "$ota_st" > /run/spiral-diag/ota-slot-live
+      busybox chmod 644 /run/spiral-diag/ota-slot-live
+    fi
+  fi
+}
+
+refresh_diag_once
+(
+  while true; do
+    sleep 20
+    refresh_diag_once
+  done
+) >/dev/null 2>&1 &

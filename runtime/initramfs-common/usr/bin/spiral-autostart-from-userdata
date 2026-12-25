@@ -10,6 +10,11 @@ busybox mkdir -p "$private" /run/spiral-diag
 busybox chmod 700 "$private"
 busybox chmod 755 /run/spiral-diag
 status() { printf '%s\n' "$1" > /run/spiral-diag/autostart; busybox chmod 644 /run/spiral-diag/autostart; }
+set_ota_diag() {
+  printf '%s\n' "$1" > /run/spiral-diag/ota-slot
+  printf '%s\n' "$1" > /run/spiral-diag/ota-slot-live
+  busybox chmod 644 /run/spiral-diag/ota-slot /run/spiral-diag/ota-slot-live
+}
 fallback() { status "DISK_AUTOSTART_FALLBACK_$1"; exit 0; }
 n=0
 until a=$(/usr/bin/spiral-userdata-audit); do
@@ -19,15 +24,87 @@ done
 expected="USERDATA_AUDIT_OK DEVICE=${SPIRAL_PART_DEV_NAME} START_512B=${SPIRAL_PART_START_512B} SIZE_512B=${SPIRAL_PART_SIZE_512B} UFS_READ_ONLY NO_MOUNT"
 [ "$a" = "$expected" ] || fallback GEOMETRY_MISMATCH
 [ -b "$SPIRAL_PART_DEV" ] && [ ! -L "$SPIRAL_PART_DEV" ] || fallback NOT_BLOCK_DEVICE
-lower=$(losetup --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --sizelimit "$SPIRAL_ROOT_SIZELIMIT" "$SPIRAL_PART_DEV") || fallback ROOT_LOOP_NOT_AVAILABLE
-if /usr/bin/spiral-activate-sealed-root "$lower"; then
-    if /usr/bin/spiral-try-persistent-overlay; then
-        status DISK_DEBIAN_PROFILE_AND_BOUNDED_OVERLAY_READY
-    else
-        status DISK_DEBIAN_AND_PROFILE_READY_READ_ONLY
+
+ota_sel="SLOT=a MODE=CONFIRMED TRIAL_LEFT=0 ACTIVE=a GENERATION=1"
+chosen_slot="a"
+slot_a_off="${SPIRAL_OTA_SLOT_A_OFFSET:-0}"
+slot_b_off="${SPIRAL_OTA_SLOT_B_OFFSET:-}"
+if [ -n "$slot_b_off" ] && [ -x /usr/bin/spiral-ota-slot ] && [ -n "${SPIRAL_STATE_OFFSET:-}" ] && [ -n "${SPIRAL_STATE_LENGTH:-}" ]; then
+  probe_dir="$private/ota-probe"
+  busybox mkdir -m 0700 -p "$probe_dir"
+  probe_ro_ok=0
+  probe_loop=$(losetup --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV" 2>/dev/null || true)
+  if [ -n "$probe_loop" ]; then
+    if /usr/sbin/blkid "$probe_loop" 2>/dev/null | busybox grep -q "UUID=\"${SPIRAL_STATE_UUID}\"" && \
+       mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$probe_loop" "$probe_dir" 2>/dev/null; then
+      if busybox grep -qx spiral-state-v1 "$probe_dir/.spiral-state" 2>/dev/null; then
+        probe_ro_ok=1
+      fi
+      busybox umount "$probe_dir" 2>/dev/null || :
     fi
+    losetup -d "$probe_loop" 2>/dev/null || :
+  fi
+  if [ "$probe_ro_ok" = 1 ] && /usr/bin/spiral-data-toggle enable 2>/dev/null; then
+    rw_loop=$(losetup --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV" 2>/dev/null || true)
+    if [ -n "$rw_loop" ]; then
+      if mount -t ext4 -o rw,nosuid,nodev,noexec "$rw_loop" "$probe_dir" 2>/dev/null; then
+        if [ -f "$probe_dir/ota/slot.state" ] && [ ! -L "$probe_dir/ota/slot.state" ]; then
+          sel_out=$(/usr/bin/spiral-ota-slot select "$probe_dir/ota/slot.state" 2>/dev/null || true)
+          busybox sync
+          sel_slot=$(printf '%s\n' "$sel_out" | busybox sed -n 's/^SLOT=\([ab]\).*/\1/p')
+          if [ "$sel_slot" = "a" ] || [ "$sel_slot" = "b" ]; then
+            chosen_slot="$sel_slot"
+            ota_sel="$sel_out"
+          fi
+        fi
+        busybox umount "$probe_dir" 2>/dev/null || :
+      fi
+      losetup -d "$rw_loop" 2>/dev/null || :
+    fi
+    /usr/bin/spiral-data-toggle disable 2>/dev/null || :
+  fi
+  busybox rmdir "$probe_dir" 2>/dev/null || :
+fi
+
+activate_slot() {
+  if [ "$1" = "b" ] && [ -n "$slot_b_off" ]; then
+    off="$slot_b_off"
+  else
+    off="$slot_a_off"
+  fi
+  l_dev=$(losetup --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$off" --sizelimit "$SPIRAL_ROOT_SIZELIMIT" "$SPIRAL_PART_DEV") || return 74
+  if /usr/bin/spiral-activate-sealed-root "$l_dev"; then
+    return 0
+  else
+    rc=$?
+    losetup -d "$l_dev" 2>/dev/null || :
+    return "$rc"
+  fi
+}
+
+if [ "$chosen_slot" = "b" ]; then
+  if activate_slot b; then
+    set_ota_diag "$ota_sel"
+  else
+    b_rc=$?
+    if activate_slot a; then
+      set_ota_diag "SLOT=a MODE=FALLBACK_SLOT_B_ERR_${b_rc} TRIAL_LEFT=0 ACTIVE=a GENERATION=1"
+    else
+      a_rc=$?
+      fallback "SEAL_OR_DEPLOYMENT_STAGE_${a_rc}"
+    fi
+  fi
 else
-    code=$?
-    losetup -d "$lower" 2>/dev/null || :
-    fallback "SEAL_OR_DEPLOYMENT_STAGE_$code"
+  if activate_slot a; then
+    set_ota_diag "$ota_sel"
+  else
+    a_rc=$?
+    fallback "SEAL_OR_DEPLOYMENT_STAGE_${a_rc}"
+  fi
+fi
+
+if /usr/bin/spiral-try-persistent-overlay; then
+    status DISK_DEBIAN_PROFILE_AND_BOUNDED_OVERLAY_READY
+else
+    status DISK_DEBIAN_AND_PROFILE_READY_READ_ONLY
 fi

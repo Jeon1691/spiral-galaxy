@@ -1,14 +1,17 @@
 # Samsung Galaxy S8+ (`SM-G955N` / `KR` / `dream2lteks`)
 
-**Status: `hardware-verified` (R27 Server · Linux `6.18.0-spiral-g955n-r27` · Debian 12 ARM64)**
+**Status: `hardware-verified` (`R31` Production Server · Linux `6.18.0-spiral-g955n-r31` · Debian 12 ARM64 · Live Wi-Fi A/B OTA + S2MPS17 ACPM + Touch + Podman + WireGuard)**
 
 This directory contains the reference hardware-qualified device port definition and kernel artifacts for the Korean Samsung Galaxy S8+ (`SM-G955N`, `SKC`, Exynos 8895, `ro.revision=10`).
 
 ## Contents
 
-- [`port.json`](port.json): Declarative device profile (`8 GiB` bounded writable window) validated against [`catalog/ports/samsung.json`](../../../catalog/ports/samsung.json) via `spiralctl port validate`.
-- [`kernel/`](kernel/): Pinned upstream patch manifest (`UPSTREAM-PATCHES.json`), R25 minimal and R27 full server config fragments, MAX77865 WDT keepalive + hardware `charging_enabled` driver + unit tests, SCSI write-window guard, and DTS patch.
-- Qualification reports: [`docs/G955N-R25-QUALIFICATION-20261224.md`](../../../docs/G955N-R25-QUALIFICATION-20261224.md) (baseline B1–B3) and [`docs/G955N-R27-SERVER-QUALIFICATION-20261225.md`](../../../docs/G955N-R27-SERVER-QUALIFICATION-20261225.md) (full server stack + R27 hardening).
+- [`port.json`](port.json): Declarative device profile (`9 GiB` kernel write window: `8 GiB` persistent ext4 overlay `[1 GiB, 9 GiB)` + `1 GiB` Slot-B signed `SPGROOT1` OTA bay `[9 GiB, 10 GiB)`) validated against [`catalog/ports/samsung.json`](../../../catalog/ports/samsung.json) via `spiralctl port validate`.
+- [`kernel/`](kernel/): Pinned upstream patch manifest (`UPSTREAM-PATCHES.json`, including `FTS8CD56` capacitive touch and 8-patch `S2MPS17` ACPM PMIC regulator chain), R25/R27/R28 server config fragments, MAX77865 WDT keepalive + hardware `charging_enabled` driver + unit tests, 9-channel Exynos 8895 TMU `hwmon` driver, SCSI write-window guard, and DTS patch.
+- Qualification & benchmark reports:
+  - [`docs/G955N-R25-QUALIFICATION-20261224.md`](../../../docs/G955N-R25-QUALIFICATION-20261224.md) (baseline B1–B3)
+  - [`docs/G955N-R27-SERVER-QUALIFICATION-20261225.md`](../../../docs/G955N-R27-SERVER-QUALIFICATION-20261225.md) (R27–R30 server stack, Podman/Caddy/Prometheus/TMU, `FTS8CD56` touch & battery UI)
+  - [`docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md`](../../../docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md) (`R31` live Wi-Fi A/B OTA + automatic rollback, real `S2MPS17` ACPM regulators, `spiral-drm-ui` v2, Podman + Prometheus textfile + WireGuard `wg0` mesh, and 9-channel CPU/thermal/charge-guard benchmark)
 
 ## Verified Hardware Results (`R25`)
 

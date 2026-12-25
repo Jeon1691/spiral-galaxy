@@ -48,6 +48,10 @@
 
 #define MAX_INPUT_DEVS 16
 #define MAX_KLOG_LINES 120
+#define MAX_SVC_LINES 12
+#define MAX_CTR_LINES 8
+#define MAX_THERM_CH 12
+#define HIST_SAMPLES 60
 #define KLOG_BUF_BYTES 65536
 #define DEFAULT_IDLE_SLEEP_SEC 120
 
@@ -60,10 +64,11 @@ enum display_backend {
 
 enum ui_tab {
     TAB_STATUS = 0,
-    TAB_LOGS   = 1,
-    TAB_NET    = 2,
-    TAB_POWER  = 3,
-    TAB_COUNT  = 4,
+    TAB_SVCS   = 1,
+    TAB_LOGS   = 2,
+    TAB_NET    = 3,
+    TAB_POWER  = 4,
+    TAB_COUNT  = 5,
 };
 
 struct dumb_fb {
@@ -97,11 +102,18 @@ struct input_dev {
     char name[96];
 };
 
+struct therm_chan {
+    char label[24];
+    long c10;
+};
+
 struct sys_telemetry {
     struct utsname uts;
     char model[64];
     char dt_model[96];
     char wifi_ip[64];
+    char ipv4_addr[64];
+    char wg0_state[64];
     char usb_ip[64];
     char ssh_port[16];
     char part_dev[32];
@@ -115,10 +127,20 @@ struct sys_telemetry {
     char wifi_st[128];
     char usb_st[128];
     char bat_guard[160];
+    char services_sum[160];
+    char ota_slot[128];
+    int svc_count;
+    char svc_lines[MAX_SVC_LINES][96];
+    int ctr_count;
+    char ctr_lines[MAX_CTR_LINES][96];
+    int therm_count;
+    struct therm_chan therm[MAX_THERM_CH];
+    int reg_count;
     long up_s;
     int bat_pct;
     char bat_st[32];
     long mv;
+    long ma;
     long t10;
     bool temp_is_soc;
     char wlan_op[32];
@@ -176,6 +198,7 @@ struct spiral_drm {
     /* Interactive UI state */
     enum ui_tab active_tab;
     bool log_errors_only;
+    int dim_pct; /* 100, 60, or 30 for AMOLED software luminance dimming */
     int scroll_y;
     int max_scroll_y;
     int velocity_y;
@@ -186,12 +209,20 @@ struct spiral_drm {
     bool screen_sleeping;
     long saved_brightness;
 
+    /* Live telemetry sparkline ring buffers */
+    int hist_len;
+    int hist_pos;
+    int hist_bat[HIST_SAMPLES];
+    int hist_t10[HIST_SAMPLES];
+
     /* Interactive hitboxes updated each render */
     struct rect_hit tab_rects[TAB_COUNT];
     struct rect_hit sticky_rect;
     bool sticky_visible;
     struct rect_hit log_filter_rect;
     bool log_filter_visible;
+    struct rect_hit dim_btn_rect;
+    bool dim_btn_visible;
 
     /* Input devices */
     struct input_dev inputs[MAX_INPUT_DEVS];
@@ -239,6 +270,11 @@ static bool hit_test(const struct rect_hit *r, int x, int y) {
 }
 
 static uint32_t pack_rgb(const struct spiral_drm *ctx, uint8_t r, uint8_t g, uint8_t b) {
+    if (ctx->dim_pct > 0 && ctx->dim_pct < 100) {
+        r = (uint8_t)(((unsigned)r * (unsigned)ctx->dim_pct) / 100u);
+        g = (uint8_t)(((unsigned)g * (unsigned)ctx->dim_pct) / 100u);
+        b = (uint8_t)(((unsigned)b * (unsigned)ctx->dim_pct) / 100u);
+    }
     if (ctx->bgr_order) {
         return 0xff000000u | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
     }
@@ -547,6 +583,13 @@ static bool handle_tap(struct spiral_drm *ctx, int sx, int sy) {
         ctx->log_errors_only = !ctx->log_errors_only;
         ctx->scroll_y = 0;
         ctx->velocity_y = 0;
+        return true;
+    }
+    if (ctx->dim_btn_visible && hit_test(&ctx->dim_btn_rect, sx, sy)) {
+        if (ctx->dim_pct == 0 || ctx->dim_pct >= 100) ctx->dim_pct = 60;
+        else if (ctx->dim_pct >= 60) ctx->dim_pct = 30;
+        else ctx->dim_pct = 100;
+        log_msg("AMOLED_DIM pct=%d", ctx->dim_pct);
         return true;
     }
     return false;
@@ -1216,6 +1259,97 @@ static long read_soc_thermal_c10(void) {
     return max_mc / 100;
 }
 
+static int read_lines_file(const char *path, char dst[][96], int max_lines) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int cnt = 0;
+    char buf[256];
+    while (cnt < max_lines && fgets(buf, sizeof(buf), f)) {
+        size_t len = strlen(buf);
+        while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
+        if (len == 0) continue;
+        snprintf(dst[cnt], 96, "%s", buf);
+        cnt++;
+    }
+    fclose(f);
+    return cnt;
+}
+
+static void read_hwmon_thermals(struct sys_telemetry *t) {
+    t->therm_count = 0;
+    DIR *hdir = opendir("/sys/class/hwmon");
+    if (!hdir) return;
+    struct dirent *de;
+    while ((de = readdir(hdir)) != NULL && t->therm_count < MAX_THERM_CH) {
+        if (strncmp(de->d_name, "hwmon", 5) != 0) continue;
+        for (int ch = 1; ch <= 16 && t->therm_count < MAX_THERM_CH; ch++) {
+            char ip[320], lp[320], iv[32] = "", lv[32] = "";
+            snprintf(ip, sizeof(ip), "/sys/class/hwmon/%s/temp%d_input", de->d_name, ch);
+            if (!read_first_line(ip, iv, sizeof(iv))) continue;
+            long mc = strtol(iv, NULL, 10);
+            if (mc < 5000 || mc > 125000) continue;
+            snprintf(lp, sizeof(lp), "/sys/class/hwmon/%s/temp%d_label", de->d_name, ch);
+            if (!read_first_line(lp, lv, sizeof(lv)) || !lv[0]) {
+                snprintf(lv, sizeof(lv), "temp%d", ch);
+            }
+            snprintf(t->therm[t->therm_count].label, sizeof(t->therm[0].label), "%s", lv);
+            t->therm[t->therm_count].c10 = mc / 100;
+            t->therm_count++;
+        }
+    }
+    closedir(hdir);
+}
+
+static int count_sysfs_dir(const char *path) {
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    int n = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] != '.') n++;
+    }
+    closedir(d);
+    return n;
+}
+
+static void record_history(struct spiral_drm *ctx, const struct sys_telemetry *t) {
+    ctx->hist_bat[ctx->hist_pos] = t->bat_pct;
+    ctx->hist_t10[ctx->hist_pos] = (int)t->t10;
+    ctx->hist_pos = (ctx->hist_pos + 1) % HIST_SAMPLES;
+    if (ctx->hist_len < HIST_SAMPLES) ctx->hist_len++;
+}
+
+static void draw_sparkline(const struct spiral_drm *ctx, uint32_t *buf, uint32_t pitch_px,
+                           int x, int y, int w, int h,
+                           const int *samples, int len, int head_pos,
+                           int min_v, int max_v, uint32_t bg, uint32_t border, uint32_t fg) {
+    fill_rect(ctx, buf, pitch_px, x, y, w, h, bg);
+    fill_rect(ctx, buf, pitch_px, x, y, w, 2, border);
+    fill_rect(ctx, buf, pitch_px, x, y + h - 2, w, 2, border);
+    fill_rect(ctx, buf, pitch_px, x, y, 2, h, border);
+    fill_rect(ctx, buf, pitch_px, x + w - 2, y, 2, h, border);
+    if (len <= 0 || max_v <= min_v) return;
+    int inner_w = w - 8;
+    int inner_h = h - 8;
+    if (inner_w <= 0 || inner_h <= 0) return;
+    int start = (len < HIST_SAMPLES) ? 0 : head_pos;
+    int step = inner_w / HIST_SAMPLES;
+    if (step < 2) step = 2;
+    int bar_w = step > 2 ? step - 1 : step;
+    int x0 = x + 4 + (HIST_SAMPLES - len) * step;
+    for (int i = 0; i < len; i++) {
+        int val = samples[(start + i) % HIST_SAMPLES];
+        if (val < min_v) val = min_v;
+        if (val > max_v) val = max_v;
+        int bh = (int)(((int64_t)(val - min_v) * (int64_t)inner_h) / (max_v - min_v));
+        if (bh < 2) bh = 2;
+        int bx = x0 + i * step;
+        if (bx + bar_w <= x + w - 4) {
+            fill_rect(ctx, buf, pitch_px, bx, y + h - 4 - bh, bar_w, bh, fg);
+        }
+    }
+}
+
 static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     memset(&t->uts, 0, sizeof(t->uts));
     uname(&t->uts);
@@ -1256,6 +1390,10 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     snprintf(t->wifi_st, sizeof(t->wifi_st), "WAITING");
     snprintf(t->usb_st, sizeof(t->usb_st), "PENDING");
     snprintf(t->bat_guard, sizeof(t->bat_guard), "INACTIVE (run spiral-battery-guard)");
+    snprintf(t->services_sum, sizeof(t->services_sum), "NONE");
+    snprintf(t->ota_slot, sizeof(t->ota_slot), "SLOT=a MODE=CONFIRMED (single-slot)");
+    snprintf(t->ipv4_addr, sizeof(t->ipv4_addr), "pending");
+    snprintf(t->wg0_state, sizeof(t->wg0_state), "down");
     read_first_line("/run/spiral-diag/boot-mode", t->boot_mode, sizeof(t->boot_mode));
     read_first_line("/run/spiral-diag/boot-count", t->boot_cnt, sizeof(t->boot_cnt));
     read_first_line("/proc/sys/kernel/random/boot_id", t->boot_id, sizeof(t->boot_id));
@@ -1265,12 +1403,22 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     read_first_line("/run/spiral-diag/wifi", t->wifi_st, sizeof(t->wifi_st));
     read_first_line("/run/spiral-usb.status", t->usb_st, sizeof(t->usb_st));
     read_first_line("/run/spiral-diag/battery-guard", t->bat_guard, sizeof(t->bat_guard));
+    read_first_line("/run/spiral-diag/services", t->services_sum, sizeof(t->services_sum));
+    read_first_line("/run/spiral-diag/ota-slot", t->ota_slot, sizeof(t->ota_slot));
+    read_first_line("/run/spiral-diag/ipv4", t->ipv4_addr, sizeof(t->ipv4_addr));
+    if (!read_first_line("/run/spiral-diag/wg0", t->wg0_state, sizeof(t->wg0_state))) {
+        read_first_line("/sys/class/net/wg0/operstate", t->wg0_state, sizeof(t->wg0_state));
+    }
+    t->svc_count = read_lines_file("/run/spiral-diag/services-detail", t->svc_lines, MAX_SVC_LINES);
+    t->ctr_count = read_lines_file("/run/spiral-diag/containers", t->ctr_lines, MAX_CTR_LINES);
+    read_hwmon_thermals(t);
+    t->reg_count = count_sysfs_dir("/sys/class/regulator");
 
     char up_raw[64] = "0.0";
     read_first_line("/proc/uptime", up_raw, sizeof(up_raw));
     t->up_s = strtol(up_raw, NULL, 10);
 
-    char bat_dir[320] = "", bat_cap[16] = "0", bat_v[32] = "0", bat_t[32] = "0";
+    char bat_dir[320] = "", bat_cap[16] = "0", bat_v[32] = "0", bat_cur[32] = "0", bat_t[32] = "0";
     snprintf(t->bat_st, sizeof(t->bat_st), "?");
     t->temp_is_soc = false;
     if (find_battery_supply_dir(bat_dir, sizeof(bat_dir))) {
@@ -1281,11 +1429,14 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
         read_first_line(p, t->bat_st, sizeof(t->bat_st));
         snprintf(p, sizeof(p), "%s/voltage_now", bat_dir);
         read_first_line(p, bat_v, sizeof(bat_v));
+        snprintf(p, sizeof(p), "%s/current_now", bat_dir);
+        read_first_line(p, bat_cur, sizeof(bat_cur));
         snprintf(p, sizeof(p), "%s/temp", bat_dir);
         read_first_line(p, bat_t, sizeof(bat_t));
     }
     t->bat_pct = (int)strtol(bat_cap, NULL, 10);
     t->mv = strtol(bat_v, NULL, 10) / 1000;
+    t->ma = strtol(bat_cur, NULL, 10) / 1000;
     t->t10 = strtol(bat_t, NULL, 10);
     if (t->t10 <= 0) {
         long soc_t10 = read_soc_thermal_c10();
@@ -1408,15 +1559,23 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
 
     ctx->sticky_visible = false;
     ctx->log_filter_visible = false;
+    ctx->dim_btn_visible = false;
 
     int hdr_h  = 22 + 16 * title_scale + 14 + lh * 2 + 16;
-    int s1_h   = 16 + lh * 7 + 14;
-    int s2_h   = 16 + lh * 5 + 14;
+    int s1_h   = 16 + lh * 8 + 14;
+    int s2_h   = 16 + lh * 7 + 14;
     int bar_h  = (scale >= 2) ? 14 : 8;
     int bar_w  = cw - pad_x * 2;
     int s3_h   = 16 + lh * 3 + (bar_h + 14) * 2 + 12;
     int s4_h   = 16 + lh * 3 + 14;
     int log_lh = 16 * log_scale + 6;
+    int spark_h = (scale >= 2) ? 112 : 64;
+    int svc_rows = (t->svc_count > 0 ? t->svc_count : 1) + (t->ctr_count > 0 ? t->ctr_count : 1);
+    int svcs_h = 16 + lh * 4 + svc_rows * log_lh + 24;
+    int therm_rows = t->therm_count > 0 ? t->therm_count : 1;
+    int therm_h = 16 + lh + therm_rows * (lh + bar_h + 4) + 14;
+    int p2_h = 16 + lh * 5 + 14;
+    int p3_h = 16 + lh * 3 + (spark_h + 16) * 2 + 16;
 
     /* Count visible log lines according to active filter */
     int shown_logs = 0;
@@ -1430,12 +1589,14 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
     int total_h = 0;
     if (ctx->active_tab == TAB_STATUS) {
         total_h = hdr_h + gap + s1_h + gap + s2_h + gap + s3_h + gap + s4_h + gap + s5_h;
+    } else if (ctx->active_tab == TAB_SVCS) {
+        total_h = hdr_h + gap + svcs_h + gap + therm_h;
     } else if (ctx->active_tab == TAB_LOGS) {
         total_h = hdr_h + gap + s5_h;
     } else if (ctx->active_tab == TAB_NET) {
         total_h = hdr_h + gap + s2_h + gap + s4_h;
     } else {
-        total_h = hdr_h + gap + s3_h + gap + (16 + lh * 4 + 14);
+        total_h = hdr_h + gap + s3_h + gap + p2_h + gap + p3_h;
     }
 
     ctx->max_scroll_y = (total_h > view_h) ? (total_h - view_h) : 0;
@@ -1496,7 +1657,67 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
                  t->part_dev[0] ? t->part_dev : "/dev/sda24",
                  t->state_sz_label[0] ? t->state_sz_label : "256M RW");
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
+        y += lh;
+        snprintf(line, sizeof(line), "A/B OTA : %s", t->ota_slot);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_cyan);
         vy += s1_h + gap;
+    }
+
+    if (ctx->active_tab == TAB_SVCS) {
+        int log_cols = (cw - pad_x * 2) / (8 * log_scale);
+        draw_card(ctx, buf, pitch_px, margin, vy, cw, svcs_h, c_card, c_border, c_green, false);
+        y = vy + 16;
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "AUTOSTART SERVICES & PODMAN OCI", c_cyan);
+        y += lh;
+        snprintf(line, sizeof(line), "BOOT    : %s", t->services_sum);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_green);
+        y += lh;
+        snprintf(line, sizeof(line), "A/B OTA : %s", t->ota_slot);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
+        y += lh;
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "SERVICES / CONTAINERS:", c_muted);
+        y += lh;
+        if (t->svc_count > 0) {
+            for (int i = 0; i < t->svc_count; i++) {
+                draw_text(ctx, buf, pitch_px, margin + pad_x, y, log_scale, log_cols, t->svc_lines[i], c_console);
+                y += log_lh;
+            }
+        } else {
+            draw_text(ctx, buf, pitch_px, margin + pad_x, y, log_scale, log_cols, "(waiting for spiral-service refresh)", c_muted);
+            y += log_lh;
+        }
+        if (t->ctr_count > 0) {
+            for (int i = 0; i < t->ctr_count; i++) {
+                draw_text(ctx, buf, pitch_px, margin + pad_x, y, log_scale, log_cols, t->ctr_lines[i], c_cyan);
+                y += log_lh;
+            }
+        } else {
+            draw_text(ctx, buf, pitch_px, margin + pad_x, y, log_scale, log_cols, "PODMAN  : ready (no active containers)", c_muted);
+            y += log_lh;
+        }
+        vy += svcs_h + gap;
+
+        draw_card(ctx, buf, pitch_px, margin, vy, cw, therm_h, c_card, c_border, c_cyan, false);
+        y = vy + 16;
+        snprintf(line, sizeof(line), "HARDWARE THERMAL SENSORS (%d channels)", t->therm_count);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_cyan);
+        y += lh;
+        if (t->therm_count > 0) {
+            for (int i = 0; i < t->therm_count; i++) {
+                long c10 = t->therm[i].c10;
+                int pct = (int)((c10 * 100) / 900);
+                if (pct > 100) pct = 100;
+                uint32_t col = (c10 >= 700) ? c_red : ((c10 >= 550) ? c_amber : c_green);
+                snprintf(line, sizeof(line), "%-14s : %ld.%ld C", t->therm[i].label, c10 / 10, labs(c10 % 10));
+                draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
+                y += lh - 4;
+                draw_bar(ctx, buf, pitch_px, margin + pad_x, y, bar_w, bar_h, pct, c_track, col);
+                y += bar_h + 8;
+            }
+        } else {
+            draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "(no hwmon thermal channels detected)", c_muted);
+        }
+        vy += therm_h + gap;
     }
 
     if (ctx->active_tab == TAB_STATUS || ctx->active_tab == TAB_NET) {
@@ -1509,8 +1730,15 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
         snprintf(line, sizeof(line), "WIFI    : %s", t->wifi_st);
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, wifi_ok ? c_green : c_amber);
         y += lh;
-        snprintf(line, sizeof(line), "SSH LAN : [%s]:%s (%s)", t->wifi_ip, t->ssh_port, t->wlan_op);
+        snprintf(line, sizeof(line), "LAN V4  : %s  (SSH :2223)", t->ipv4_addr);
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
+        y += lh;
+        snprintf(line, sizeof(line), "WG0 VPN : %s", t->wg0_state);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line,
+                  (strncmp(t->wg0_state, "up", 2) == 0 || strncmp(t->wg0_state, "UP", 2) == 0) ? c_green : c_muted);
+        y += lh;
+        snprintf(line, sizeof(line), "SSH LL6 : [%s]:%s (%s)", t->wifi_ip, t->ssh_port, t->wlan_op);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
         y += lh;
         snprintf(line, sizeof(line), "PACKETS : RX %s (%s err) | TX %s (%s err)",
                  t->rx_pkts, t->rx_err, t->tx_pkts, t->tx_err);
@@ -1527,9 +1755,9 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
         y = vy + 16;
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "POWER & MEMORY", c_cyan);
         y += lh;
-        snprintf(line, sizeof(line), "BATTERY : %d%%  %s  %ld.%03ldV  %ld.%ldC%s",
-                 t->bat_pct, t->bat_st, t->mv / 1000, t->mv % 1000,
-                 t->t10 / 10, labs(t->t10 % 10), t->temp_is_soc ? " (SoC)" : "");
+        snprintf(line, sizeof(line), "BATTERY : %d%% %s %ld.%03ldV %ldmA %ld.%ldC%s",
+                 t->bat_pct, t->bat_st, t->mv / 1000, t->mv % 1000, t->ma,
+                 t->t10 / 10, labs(t->t10 % 10), t->temp_is_soc ? "(SoC)" : "");
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
         y += lh - 4;
         draw_bar(ctx, buf, pitch_px, margin + pad_x, y, bar_w, bar_h, t->bat_pct, c_track,
@@ -1544,26 +1772,70 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
     }
 
     if (ctx->active_tab == TAB_POWER) {
-        /* Card: 24/7 Longevity & OLED Burn-In Protection */
-        int p2_h = 16 + lh * 4 + 14;
+        /* Card: 24/7 Longevity, AMOLED Dimmer & PMIC Status */
         draw_card(ctx, buf, pitch_px, margin, vy, cw, p2_h, c_card, c_border, c_green, false);
         y = vy + 16;
-        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "24/7 POWER & OLED GUARD", c_cyan);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols - 14, "24/7 POWER & OLED GUARD", c_cyan);
+
+        int eff_dim = (ctx->dim_pct > 0 && ctx->dim_pct <= 100) ? ctx->dim_pct : 100;
+        char dlbl[24];
+        snprintf(dlbl, sizeof(dlbl), "[DIM:%3d%%]", eff_dim);
+        int dlen = (int)strlen(dlbl);
+        int dw = dlen * 8 * scale + 18;
+        int dh = 16 * scale + 12;
+        int dx = margin + cw - pad_x - dw;
+        int dy = y - 6;
+        fill_rect(ctx, buf, pitch_px, dx, dy, dw, dh, c_tab_act);
+        draw_text(ctx, buf, pitch_px, dx + 9, y, scale, dlen, dlbl,
+                  (eff_dim < 100) ? c_green : c_cyan);
+        if (dy + dh > ctx->clip_top && dy < ctx->clip_bot) {
+            ctx->dim_btn_rect.x = dx;
+            ctx->dim_btn_rect.y = dy;
+            ctx->dim_btn_rect.w = dw;
+            ctx->dim_btn_rect.h = dh;
+            ctx->dim_btn_visible = true;
+        }
+
         y += lh;
         snprintf(line, sizeof(line), "GUARD   : %s", t->bat_guard);
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
         y += lh;
         if (ctx->idle_sleep_ms > 0) {
-            snprintf(line, sizeof(line), "SLEEP   : AUTO OLED OFF AFTER %lus (touch/power wakes)",
+            snprintf(line, sizeof(line), "SLEEP   : AUTO OLED OFF %lus (tap/power wakes)",
                      (unsigned long)(ctx->idle_sleep_ms / 1000u));
         } else {
             snprintf(line, sizeof(line), "SLEEP   : ALWAYS ON (power key toggles OLED)");
         }
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
         y += lh;
-        snprintf(line, sizeof(line), "BACKEND : %s  %ux%u@%uHz", be_name, ctx->width, ctx->height, ctx->vrefresh);
+        snprintf(line, sizeof(line), "PMIC    : %d kernel regulators | %ld mA batt", t->reg_count, t->ma);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
+        y += lh;
+        snprintf(line, sizeof(line), "BACKEND : %s %ux%u@%uHz | OLED LUM %d%%",
+                 be_name, ctx->width, ctx->height, ctx->vrefresh, eff_dim);
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
         vy += p2_h + gap;
+
+        /* Card: Live Sparkline History Graphs */
+        draw_card(ctx, buf, pitch_px, margin, vy, cw, p3_h, c_card, c_border, c_cyan, false);
+        y = vy + 16;
+        snprintf(line, sizeof(line), "LIVE TELEMETRY HISTORY (%d/%d samples)", ctx->hist_len, HIST_SAMPLES);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_cyan);
+        y += lh;
+        snprintf(line, sizeof(line), "TEMP TREND (20..80C) : now %ld.%ldC", t->t10 / 10, labs(t->t10 % 10));
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_amber);
+        y += lh - 4;
+        draw_sparkline(ctx, buf, pitch_px, margin + pad_x, y, bar_w, spark_h,
+                       ctx->hist_t10, ctx->hist_len, ctx->hist_pos, 200, 800,
+                       c_tab_bg, c_border, (t->t10 >= 650) ? c_red : c_amber);
+        y += spark_h + 16;
+        snprintf(line, sizeof(line), "BATTERY SOC TREND (0..100%%) : now %d%%", t->bat_pct);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_green);
+        y += lh - 4;
+        draw_sparkline(ctx, buf, pitch_px, margin + pad_x, y, bar_w, spark_h,
+                       ctx->hist_bat, ctx->hist_len, ctx->hist_pos, 0, 100,
+                       c_tab_bg, c_border, c_green);
+        vy += p3_h + gap;
     }
 
     if (ctx->active_tab == TAB_STATUS || ctx->active_tab == TAB_NET) {
@@ -1736,7 +2008,7 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
     fill_rect(ctx, buf, pitch_px, margin, tab_bar_y, 2, tab_bar_h, c_border);
     fill_rect(ctx, buf, pitch_px, margin + cw - 2, tab_bar_y, 2, tab_bar_h, c_border);
 
-    const char *tab_names[TAB_COUNT] = { "STATUS", "LOGS", "NET", "POWER" };
+    const char *tab_names[TAB_COUNT] = { "STATUS", "SVCS", "LOGS", "NET", "POWER" };
     int tab_w = cw / TAB_COUNT;
     for (int ti = 0; ti < TAB_COUNT; ti++) {
         int tx = margin + ti * tab_w;
@@ -1837,10 +2109,54 @@ static int run_self_test(void) {
     }
     render_frame(&ctx, telem);
 
-    /* 3. Render NET & POWER tabs */
+    /* 3. Render SVCS, NET, and POWER tabs + AMOLED dimmer pill cycle + sparklines */
+    snprintf(telem->services_sum, sizeof(telem->services_sum), "AUTOSTART_DONE 10-nginx.sh:OK");
+    snprintf(telem->ota_slot, sizeof(telem->ota_slot), "SLOT=b MODE=CONFIRMED GEN=2");
+    telem->svc_count = 2;
+    snprintf(telem->svc_lines[0], sizeof(telem->svc_lines[0]), "10-nginx.sh    enabled  running");
+    snprintf(telem->svc_lines[1], sizeof(telem->svc_lines[1]), "40-caddy.sh    enabled  running");
+    telem->ctr_count = 1;
+    snprintf(telem->ctr_lines[0], sizeof(telem->ctr_lines[0]), "alpine-demo    Up 2 hours");
+    telem->therm_count = 2;
+    snprintf(telem->therm[0].label, sizeof(telem->therm[0].label), "big_cpu_0");
+    telem->therm[0].c10 = 486;
+    snprintf(telem->therm[1].label, sizeof(telem->therm[1].label), "gpu");
+    telem->therm[1].c10 = 460;
+    for (int s = 0; s < 12; s++) {
+        telem->t10 = 420 + s * 10;
+        telem->bat_pct = 50 + s;
+        record_history(&ctx, telem);
+    }
+
+    if (!handle_tap(&ctx, ctx.tab_rects[TAB_SVCS].x + 20, ctx.tab_rects[TAB_SVCS].y + 20) ||
+        ctx.active_tab != TAB_SVCS) {
+        fprintf(stderr, "SELF_TEST_FAIL: SVCS tab tap failed\n");
+        return 1;
+    }
+    render_frame(&ctx, telem);
+
     ctx.active_tab = TAB_NET;
     render_frame(&ctx, telem);
+
     ctx.active_tab = TAB_POWER;
+    ctx.dim_pct = 100;
+    render_frame(&ctx, telem);
+    if (!ctx.dim_btn_visible) {
+        fprintf(stderr, "SELF_TEST_FAIL: AMOLED dimmer pill not visible on POWER tab\n");
+        return 1;
+    }
+    if (!handle_tap(&ctx, ctx.dim_btn_rect.x + 10, ctx.dim_btn_rect.y + 10) || ctx.dim_pct != 60) {
+        fprintf(stderr, "SELF_TEST_FAIL: AMOLED dimmer 100->60 failed\n");
+        return 1;
+    }
+    if (!handle_tap(&ctx, ctx.dim_btn_rect.x + 10, ctx.dim_btn_rect.y + 10) || ctx.dim_pct != 30) {
+        fprintf(stderr, "SELF_TEST_FAIL: AMOLED dimmer 60->30 failed\n");
+        return 1;
+    }
+    if (!handle_tap(&ctx, ctx.dim_btn_rect.x + 10, ctx.dim_btn_rect.y + 10) || ctx.dim_pct != 100) {
+        fprintf(stderr, "SELF_TEST_FAIL: AMOLED dimmer 30->100 failed\n");
+        return 1;
+    }
     render_frame(&ctx, telem);
 
     /* 4. Verify OLED sleep emits an all-black pixel buffer */
@@ -1857,7 +2173,7 @@ static int run_self_test(void) {
     free(telem);
     free(ctx.shadow);
     free(ctx.prev_frame);
-    printf("SPIRAL_DRM_UI_SELF_TEST_OK 1080x2424 tabs=4 sticky=1 filter=1 oled_sleep=1\n");
+    printf("SPIRAL_DRM_UI_SELF_TEST_OK 1080x2424 tabs=5 sticky=1 filter=1 dimmer=1 sparkline=1 oled_sleep=1\n");
     return 0;
 }
 
@@ -1935,6 +2251,7 @@ int main(int argc, char **argv) {
         if (!ctx.screen_sleeping && !ctx.dragging &&
             (last_telem_ms == 0 || (now - last_telem_ms) >= 2000)) {
             refresh_telemetry(telem, kbuf);
+            record_history(&ctx, telem);
             last_telem_ms = now;
             need_render = true;
         }

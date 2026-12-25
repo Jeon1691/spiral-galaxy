@@ -19,4 +19,5 @@ Generated artifacts (never commit populated private keys to Git):
 
 1. Generate an offline WireGuard keypair on each node (`umask 077 && wg genkey | tee /etc/wireguard/private.key | wg pubkey`).
 2. Populate the peer public keys and LAN endpoints into each node's `/etc/wireguard/wg0.conf` (`chmod 600`).
-3. Enable WireGuard and `prometheus-node-exporter` (bound to `<mesh_ip>:9100`) via `/etc/spiral/autostart.d/` and `spiral-service enable`.
+3. Enable WireGuard, [`spiral-prom-metrics.sh`](../server/spiral-prom-metrics.sh) (via cron), and `prometheus-node-exporter` (`--collector.textfile.directory=/var/lib/prometheus/node-exporter`) via `/etc/spiral/autostart.d/` and `spiral-service enable`.
+4. Import [`grafana-spiral-dashboard.json`](grafana-spiral-dashboard.json) into Grafana and select your Prometheus datasource to monitor fleet battery hysteresis, 9-channel SoC TMU thermals, A/B OTA slots, autostart services, Podman containers, and WireGuard mesh throughput.

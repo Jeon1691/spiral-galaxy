@@ -49,17 +49,17 @@ class BuildPipelineTests(unittest.TestCase):
 
     def test_build_plan_matches_all_hardware_verified_ports(self):
         ports = [
-            ("devices/samsung/sm-g955n/port.json", "tools/sboot_sparse.py", "tools/pack_boot.py"),
-            ("devices/samsung/sm-g988n/port.json", "tools/aosp_sparse.py", "tools/pack_boot.py"),
-            ("devices/google/pixel-10/port.json", "tools/aosp_sparse.py", "tools/pack_gki_v4.py"),
-            ("devices/qemu/arm64-virt/port.json", "tools/run_qemu_scaffold.py", "tools/run_qemu_scaffold.py"),
+            ("devices/samsung/sm-g955n/port.json", "tools/sboot_sparse.py", "tools/pack_boot.py", 9216),
+            ("devices/samsung/sm-g988n/port.json", "tools/aosp_sparse.py", "tools/pack_boot.py", 8192),
+            ("devices/google/pixel-10/port.json", "tools/aosp_sparse.py", "tools/pack_gki_v4.py", 8192),
+            ("devices/qemu/arm64-virt/port.json", "tools/run_qemu_scaffold.py", "tools/run_qemu_scaffold.py", 8192),
         ]
         with tempfile.TemporaryDirectory() as td:
-            for rel, expected_sparse, expected_boot in ports:
+            for rel, expected_sparse, expected_boot, expected_mib in ports:
                 out = Path(td) / Path(rel).parent.name
                 plan = build_plan(ROOT / rel, out, repo_root=ROOT)
                 self.assertTrue(plan["header_matches_committed"], f"Header drift for {rel}")
-                self.assertEqual(plan["writable_mib"], 8192)
+                self.assertEqual(plan["writable_mib"], expected_mib)
                 steps = {s["step"]: s for s in plan["pipeline_steps"]}
                 self.assertEqual(steps["encode_sparse"]["tool"], expected_sparse)
                 self.assertEqual(steps["repack_boot"]["tool"], expected_boot)

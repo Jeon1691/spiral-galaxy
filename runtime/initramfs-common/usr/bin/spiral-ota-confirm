@@ -3,13 +3,26 @@
 # Confirm a healthy A/B OTA trial boot, permanently promoting PENDING_SLOT -> ACTIVE_SLOT.
 # Fails closed unless SpiralGalaxy health checks report DISK_OVERLAY and SPIRAL_DEBIAN_OK.
 set -eu
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-STATE_FILE="${1:-/run/spiral-private/persist-state/ota-slots.conf}"
-SLOT_TOOL="${SPIRAL_OTA_SLOT_TOOL:-/usr/bin/spiral-ota-slot}"
+if [ "$#" -ge 1 ] && [ -n "$1" ]; then
+  STATE_FILE="$1"
+elif [ -d /run/spiral-private/persist-state/ota ]; then
+  STATE_FILE="/run/spiral-private/persist-state/ota/slot.state"
+else
+  STATE_FILE="/var/lib/spiral-ota/slot.state"
+fi
+
+SLOT_TOOL="${SPIRAL_OTA_SLOT_TOOL:-}"
+if [ -z "$SLOT_TOOL" ]; then
+  for p in /usr/bin/spiral-ota-slot /usr/local/sbin/spiral-ota-slot; do
+    if [ -x "$p" ]; then SLOT_TOOL="$p"; break; fi
+  done
+fi
 DIAG_DIR="${SPIRAL_DIAG_DIR:-/run/spiral-diag}"
 LOOPBACK_HEALTH="${SPIRAL_LOOPBACK_HEALTH:-/run/spiral-loopback-content/health.txt}"
 
+[ -n "$SLOT_TOOL" ] && [ -x "$SLOT_TOOL" ] || { echo "OTA_SLOT_TOOL_NOT_FOUND" >&2; exit 69; }
 [ -r "$DIAG_DIR/boot-mode" ] && grep -qx 'DISK_OVERLAY' "$DIAG_DIR/boot-mode" || {
   echo "OTA_CONFIRM_REFUSED_NOT_DISK_OVERLAY" >&2
   exit 70
