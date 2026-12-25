@@ -21,11 +21,11 @@ Millions of capable ARM64 smartphones and tablets become e-waste every year when
 > **Hardware Safety Notice**
 > Never flash boot or partition images built for one hardware model/revision onto another. No proprietary vendor firmware, bootloaders, wireless blobs, or private keys are distributed in this repository.
 
-> **Documentation**: Explore the full **[English GitHub Wiki](https://github.com/Jeon1691/spiral-galaxy/wiki)** for architecture deep-dives, 24/7 micro-server setup, DRM/touch UI, porting guides, and stock Android recovery procedures.
+> **Website & Documentation**: Visit **[spiral-galaxy.develicit.dev](https://spiral-galaxy.develicit.dev)**, explore the **[English GitHub Wiki](https://github.com/Jeon1691/spiral-galaxy/wiki)**, or pull the prebuilt multi-arch Debian 12 builder container (`docker pull ghcr.io/jeon1691/spiral-galaxy-builder:latest`).
 
 ---
 
-## Live Telemetry & Native Touch UI (`v0.2.0`)
+## Live Telemetry & Native Touch UI (`v0.3.0`)
 
 <p align="center">
   <img src="docs/assets/s8plus-r29-telemetry.png" alt="Physical Samsung Galaxy S8+ R29 Live Telemetry and Multi-SoC Matrix" width="880" />

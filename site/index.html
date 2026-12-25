@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SpiralGalaxy — Repurpose ARM64 Smartphones into Hardened Debian Micro-Servers</title>
+  <meta name="description" content="Vendor- and SoC-agnostic open-source platform for turning retired ARM64 mobile hardware into fail-closed, headless native Debian 12 micro-servers with Ed25519 SPGROOT1 verification, Wi-Fi A/B OTA rollback, Podman OCI, WireGuard mesh, and 0 mA USB buck passthrough.">
+  <meta property="og:title" content="SpiralGalaxy — Native Debian ARM64 Micro-Servers on Retired Mobile Silicon">
+  <meta property="og:description" content="Hardware-verified across Exynos 8895, Qualcomm Snapdragon 865, and Google Tensor G5 — plus zero-hardware QEMU ARM64 qualification.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://spiral-galaxy.develicit.dev/">
+  <meta property="og:image" content="https://spiral-galaxy.develicit.dev/assets/s8plus-r29-telemetry.png">
+  <link rel="canonical" href="https://spiral-galaxy.develicit.dev/">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a class="site-brand" href="#top" aria-current="page">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>SpiralGalaxy</span>
+        <span class="brand-version">v0.3.0</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <svg class="menu-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path fill="currentColor" d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/>
+          </svg>
+          <span>Menu</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#devices">Devices</a></li>
+          <li><a href="#evidence">Benchmarks &amp; OTA</a></li>
+          <li><a href="#ui-showcase">DRM Touch UI</a></li>
+          <li><a href="#quickstart">Quickstart</a></li>
+          <li><a href="https://github.com/Jeon1691/spiral-galaxy/wiki" rel="noopener">Wiki</a></li>
+          <li><a class="nav-cta" href="https://github.com/Jeon1691/spiral-galaxy" rel="noopener">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section id="top" class="hero">
+      <div class="container hero-inner">
+        <p class="eyebrow">Open-Source · GPL-2.0 / MIT · Mainline Linux 6.18 &amp; GKI 6.12</p>
+        <img
+          class="hero-logo"
+          src="assets/spiral-galaxy-logo.png"
+          alt="SpiralGalaxy"
+          width="1200"
+          height="445"
+          fetchpriority="high"
+        >
+        <h1>Turn retired ARM64 smartphones into fail-closed native Debian micro-servers.</h1>
+        <p class="hero-lead">
+          No Android userland. No rootfs compromises. SpiralGalaxy runs native Debian 12 ARM64 directly on mobile silicon with offline Ed25519 + SHA-256 verification, kernel-enforced UFS write windows, unattended Wi-Fi A/B root OTA with automatic rollback, unmodified Podman OCI containers, WireGuard mesh, and hardware battery-longevity passthrough.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#quickstart">Verify Offline in 10 Seconds</a>
+          <a class="btn btn-secondary" href="https://github.com/Jeon1691/spiral-galaxy/wiki" rel="noopener">Read the English Wiki</a>
+          <a class="btn btn-secondary" href="https://github.com/Jeon1691/spiral-galaxy/releases" rel="noopener">Releases &amp; Artifacts</a>
+        </div>
+
+        <dl class="kpi-grid" aria-label="Verified Hardware Highlights">
+          <div class="kpi-card">
+            <dt>Verified SoC Vendors</dt>
+            <dd><strong>3 + QEMU</strong><span>Exynos · Snapdragon · Tensor G5</span></dd>
+          </div>
+          <div class="kpi-card">
+            <dt>8-Core SHA-256 (S8+)</dt>
+            <dd><strong>430.8 MiB/s</strong><span>7.27× scaling · 59.4 °C peak</span></dd>
+          </div>
+          <div class="kpi-card">
+            <dt>24/7 Battery Current</dt>
+            <dd><strong>0.00 mA</strong><span>MAX77865 0x14 USB buck bypass</span></dd>
+          </div>
+          <div class="kpi-card">
+            <dt>Wi-Fi A/B Root OTA</dt>
+            <dd><strong>Auto Rollback</strong><span>Verified live Boot 16 → 21, zero USB</span></dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section section-alt" aria-labelledby="pillars-heading">
+      <div class="container">
+        <h2 id="pillars-heading">Built Fail-Closed From Bootloader to Overlay</h2>
+        <div class="pillar-grid">
+          <article class="pillar-card">
+            <h3>Vendor-Agnostic Core</h3>
+            <p>Shared Rust catalog &amp; CLI (<code>spiralctl</code>), static C Ed25519 verifiers, and hardened early userspace contain zero per-model branching. Every handset is declared strictly in <code>devices/&lt;mfr&gt;/&lt;model&gt;/port.json</code>.</p>
+          </article>
+          <article class="pillar-card">
+            <h3>Kernel-Enforced Write Windows</h3>
+            <p>UFS storage boots strictly read-only. <code>spiralctl</code> deterministically renders <code>spiral-write-window.h</code> so the kernel SCSI driver rejects every write outside the bounded persistent window — protecting <code>BOOTLOADER</code>, <code>EFS</code>, <code>MODEM</code>, and Slot A.</p>
+          </article>
+          <article class="pillar-card">
+            <h3>Cryptographic Root &amp; A/B OTA</h3>
+            <p>Every boot verifies the 768 MiB sealed Debian baseline (<code>SPGROOT1</code>) with Ed25519 + streaming SHA-256 before mounting. Unconfirmed Wi-Fi OTA upgrades automatically roll back to immutable Slot A on the next reboot.</p>
+          </article>
+          <article class="pillar-card">
+            <h3>True 24/7 Hardware Safety</h3>
+            <p><code>spiral-battery-guard</code> holds cells in a cool 45–60% window with thermal cutoffs and hardware charge pause (<code>0x14</code> = <code>0.00 mA</code>), while <code>spiral-drm-ui</code> v2 prevents OLED burn-in with idle sleep and software dimming.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="devices" class="section" aria-labelledby="devices-heading">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2 id="devices-heading">Declarative Multi-Device Support Matrix</h2>
+            <p class="section-sub">Maturity levels are strictly evidence-gated (<code>catalog-only</code> → <code>external-report</code> → <code>vm-verified</code> → <code>hardware-verified</code>). Unverified models always fail closed.</p>
+          </div>
+          <div class="filter-bar" role="group" aria-label="Filter devices by verification status">
+            <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All (6)</button>
+            <button type="button" class="filter-btn" data-filter="hardware-verified" aria-pressed="false">Hardware Verified (3)</button>
+            <button type="button" class="filter-btn" data-filter="vm-verified" aria-pressed="false">VM Verified (1)</button>
+            <button type="button" class="filter-btn" data-filter="other" aria-pressed="false">Draft / Hold (2)</button>
+          </div>
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="device-table-caption" class="table-wrapper">
+          <table class="data-table device-table">
+            <caption id="device-table-caption">SpiralGalaxy registered ARM64 device ports and qualification status</caption>
+            <thead>
+              <tr>
+                <th scope="col">Device</th>
+                <th scope="col">SoC / RAM</th>
+                <th scope="col">Kernel</th>
+                <th scope="col">Bounded Window</th>
+                <th scope="col">Status</th>
+                <th scope="col">Verified Highlights</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-status="hardware-verified">
+                <th scope="row">Samsung Galaxy S8+<br><code>samsung/KR/SM-G955N</code></th>
+                <td>Exynos 8895 · 4 GiB</td>
+                <td>Mainline <code>6.18</code> (<code>r31</code>)</td>
+                <td><code>9 GiB</code> (8G overlay + 1G Slot B)</td>
+                <td><span class="badge badge-hw">hardware-verified</span></td>
+                <td>Wi-Fi A/B OTA rollback, <code>S2MPS17</code> ACPM rails, <code>FTS8CD56</code> touch, 9-ch TMU, Podman OCI, WireGuard <code>wg0</code>, <code>0 mA</code> buck bypass</td>
+              </tr>
+              <tr data-status="hardware-verified">
+                <th scope="row">Samsung Galaxy S20 Ultra 5G<br><code>samsung/KR/SM-G988N</code></th>
+                <td>Snapdragon 865 (<code>SM8250</code>) · 12 GiB</td>
+                <td>Mainline <code>6.18</code> (<code>r12-server</code>)</td>
+                <td><code>8 GiB</code> overlay</td>
+                <td><span class="badge badge-hw">hardware-verified</span></td>
+                <td><code>BCM4375B1</code> PCIe Wi-Fi, <code>MAX77705</code> PMIC, B1–B3 autonomous cold boots, flash-ready <code>r12-server</code> 8 GiB boot image</td>
+              </tr>
+              <tr data-status="hardware-verified">
+                <th scope="row">Google Pixel 10 (<code>frankel</code>)<br><code>google/GLOBAL/PIXEL-10</code></th>
+                <td>Google Tensor G5 · 12 GiB</td>
+                <td>Open-Source GKI <code>6.12.81</code></td>
+                <td><code>8 GiB</code> overlay</td>
+                <td><span class="badge badge-hw">hardware-verified</span></td>
+                <td>11,287/11,287 KMI CRC parity, <code>BCM4383</code> Wi-Fi, native <code>1080×2424</code> OLED + FocalTech SPI touch, battery-only B3 boot</td>
+              </tr>
+              <tr data-status="vm-verified">
+                <th scope="row">QEMU ARM64 <code>virt</code><br><code>qemu/GLOBAL/ARM64-VIRT</code></th>
+                <td><code>virt-arm64</code> · 1+ GiB</td>
+                <td>Mainline <code>6.18</code></td>
+                <td><code>8 GiB</code> overlay</td>
+                <td><span class="badge badge-vm">vm-verified</span></td>
+                <td>Zero-hardware CI/developer reference: 3 cold boots, 768 MiB Ed25519 verify, tamper &amp; OOB reject, A/B OTA rollback</td>
+              </tr>
+              <tr data-status="other">
+                <th scope="row">Lenovo Tab P11 (2nd Gen)<br><code>lenovo/GLOBAL/TB350FU</code></th>
+                <td>MediaTek Helio G99 (<code>mt6789</code>)</td>
+                <td><code>6.12</code> fragment</td>
+                <td><code>8 GiB</code> (QEMU scaffold)</td>
+                <td><span class="badge badge-draft">draft scaffold</span></td>
+                <td>4th SoC vendor preflight scaffold verified offline in QEMU; awaiting physical UFS/GPT dump</td>
+              </tr>
+              <tr data-status="other">
+                <th scope="row">Samsung Galaxy S8<br><code>samsung/KR/SM-G950N</code></th>
+                <td>Exynos 8895 · 4 GiB</td>
+                <td>—</td>
+                <td>—</td>
+                <td><span class="badge badge-hold">HOLD</span></td>
+                <td>Demonstrates strict exact-model gating — never conflated with <code>SM-G955N</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="evidence" class="section section-alt" aria-labelledby="evidence-heading">
+      <div class="container">
+        <h2 id="evidence-heading">Real-Silicon Verification Evidence (<code>SM-G955N</code> <code>r31</code>)</h2>
+        <p class="section-sub">Every figure below was captured directly on physical Samsung Galaxy S8+ hardware running <code>6.18.0-spiral-g955n-r31</code> and sealed Debian 12 ARM64.</p>
+
+        <div class="tabs-root" id="evidence-tabs">
+          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Verification evidence categories">
+            <button type="button" role="tab" id="tab-bench" aria-selected="true" focusgroupstart>CPU, Thermal &amp; Power Benchmark</button>
+            <button type="button" role="tab" id="tab-ota" aria-selected="false">Live Wi-Fi A/B OTA Rollback</button>
+            <button type="button" role="tab" id="tab-stack" aria-selected="false">Homelab Stack &amp; WireGuard</button>
+          </div>
+
+          <div class="tabpanels">
+            <div role="tabpanel" aria-labelledby="tab-bench" tabindex="0">
+              <div class="panel-body">
+                <p>Sustained ARMv8 SHA-256 hashing across 1, 4, and 8 cores (4× Exynos M2 + 4× Cortex-A53) with all 6 server services running and <code>spiral-battery-guard</code> enforcing <code>MAX77865 CHG_CNFG_00 = 0x14</code>:</p>
+                <div tabindex="0" role="region" aria-labelledby="bench-caption" class="table-wrapper">
+                  <table class="data-table bench-table">
+                    <caption id="bench-caption">Galaxy S8+ 9-channel TMU thermal and SHA-256 scaling benchmark</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Phase</th>
+                        <th scope="col">Throughput</th>
+                        <th scope="col">Scaling</th>
+                        <th scope="col">Peak <code>big_cpu</code></th>
+                        <th scope="col"><code>gpu</code> / <code>isp</code></th>
+                        <th scope="col">Battery Current</th>
+                        <th scope="col">RAM Free</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <th scope="row">Idle (6 services active)</th>
+                        <td>—</td>
+                        <td>—</td>
+                        <td><code>48.61 °C</code></td>
+                        <td><code>46.00 °C</code></td>
+                        <td><strong>0.00 mA</strong> (<code>0x14</code>)</td>
+                        <td><code>3,674 MiB</code></td>
+                      </tr>
+                      <tr>
+                        <th scope="row">1-Core SHA-256 (1.2 GiB)</th>
+                        <td><strong>59.22 MiB/s</strong></td>
+                        <td><code>1.00×</code></td>
+                        <td><code>49.59 °C</code></td>
+                        <td><code>46–47 °C</code></td>
+                        <td><strong>0.00 mA</strong> (<code>0x14</code>)</td>
+                        <td><code>3,652 MiB</code></td>
+                      </tr>
+                      <tr>
+                        <th scope="row">4-Core SHA-256 (4.8 GiB)</th>
+                        <td><strong>231.98 MiB/s</strong></td>
+                        <td><strong>3.92×</strong></td>
+                        <td><code>54.51 °C</code></td>
+                        <td><code>49.00 °C</code></td>
+                        <td><strong>0.00 mA</strong> (<code>0x14</code>)</td>
+                        <td><code>3,604 MiB</code></td>
+                      </tr>
+                      <tr>
+                        <th scope="row">8-Core SHA-256 (8.0 GiB)</th>
+                        <td><strong>430.78 MiB/s</strong></td>
+                        <td><strong>7.27×</strong></td>
+                        <td><strong>59.43 °C</strong></td>
+                        <td><code>51–52 °C</code></td>
+                        <td><strong>0.00 mA</strong> (<code>0x14</code>)</td>
+                        <td><code>3,614 MiB</code></td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Cooldown (+15 s passive)</th>
+                        <td>—</td>
+                        <td>—</td>
+                        <td><strong>50.57 °C</strong></td>
+                        <td><code>48–49 °C</code></td>
+                        <td><strong>0.00 mA</strong> (<code>0x14</code>)</td>
+                        <td><code>3,668 MiB</code></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p class="panel-note">
+                  Live hardware hysteresis check: toggling <code>max77865-wired/charging_enabled</code> transitioned <code>0x14 (0.00 mA, 4.320 V)</code> → <code>0x15 (+220.78 mA, Charging, 4.349 V)</code> → <code>0x14 (0.00 mA, 4.324 V)</code> cleanly without dropping USB wall power.
+                  <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md" rel="noopener">Full benchmark report →</a>
+                </p>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-ota" hidden="until-found">
+              <div class="panel-body">
+                <p>Six consecutive physical boots (<code>BOOT_COUNT 16 → 21</code>) proving unattended Wi-Fi signed A/B upgrades and automatic rollback without ever touching a USB cable:</p>
+                <ol class="timeline">
+                  <li><strong>Boot 16 (Slot A <code>CONFIRMED</code>, <code>gen=1</code>)</strong> — Offline host Ed25519 signature sealed a distinct Generation 2 rootfs (<code>SPIRAL_OTA_GEN=2</code>). <code>spiral-ota-apply</code> verified pre-write (<code>3.19 s</code>), streamed to Slot B (<code>offset=9 GiB</code>), re-verified on disk (<code>3.20 s</code>), and staged <code>TRIAL_LEFT=1</code>.</li>
+                  <li><strong>Boot 17 (Slot B <code>TRIAL</code>, <code>TRIAL_LEFT=0</code>)</strong> — Remote Wi-Fi <code>/sbin/reboot</code> booted Slot B with <code>/etc/spiral/ota-release</code> present. Intentionally left unconfirmed to simulate a bad update.</li>
+                  <li><strong>Boot 18 (Slot A <code>ROLLBACK_TO_ACTIVE</code>)</strong> — Unconfirmed reboot automatically rolled back to immutable Slot A with zero manual intervention.</li>
+                  <li><strong>Boot 19 (Slot A <code>CONFIRMED</code>)</strong> — Verified <code>/etc/spiral/ota-release</code> absent on Slot A; re-staged Slot B with <code>TRIAL_LEFT=2</code>.</li>
+                  <li><strong>Boot 20 (Slot B <code>TRIAL</code> → <code>spiral-ota-confirm</code>)</strong> — Remote Wi-Fi reboot (~17 s) brought up Slot B healthy; <code>spiral-ota-confirm</code> atomically promoted <code>ACTIVE=b GENERATION=2</code>.</li>
+                  <li><strong>Boot 21 (Slot B <code>CONFIRMED</code>)</strong> — Subsequent cold boot remained permanently on Slot B (<code>~17 s</code> Wi-Fi return).</li>
+                </ol>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-stack" hidden="until-found">
+              <div class="panel-body">
+                <p>Six persistent <code>/etc/spiral/autostart.d/</code> services running simultaneously inside ~237 MiB RAM on physical Galaxy S8+ (Slot B, 8 GiB overlay):</p>
+                <ul class="stack-list">
+                  <li><strong><code>10-nginx.sh</code> &amp; <code>40-caddy.sh</code></strong> — Caddy 2.6.2 reverse proxy (<code>:8089</code>) routing <code>/api</code> → Nginx, <code>/app</code> → Podman OCI, and <code>/metrics</code> → Prometheus.</li>
+                  <li><strong><code>20-cron.sh</code> &amp; <code>30-node-exporter.sh</code></strong> — <code>prometheus-node-exporter</code> with <code>spiral-prom-metrics.sh</code> textfile collector exporting 24 custom <code>spiral_*</code> gauges (9-ch TMU, A/B OTA slot, charge guard, PMIC regulators, container &amp; WireGuard state) + ready-to-import <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/profiles/cluster/grafana-spiral-dashboard.json" rel="noopener">Grafana Fleet Dashboard JSON</a>.</li>
+                  <li><strong><code>50-podman-homelab.sh</code></strong> — Unmodified Podman 4.3.1 running a read-only ARM64 <code>busybox:musl</code> OCI web container (<code>--network host --read-only</code>) with <code>cgroups v2</code>, <code>SYSVIPC</code>, and <code>fuse-overlayfs</code>.</li>
+                  <li><strong><code>60-wireguard.sh</code></strong> — Native kernel WireGuard <code>wg0</code> (<code>10.77.0.1/24</code>, <code>MTU 1420</code>) verified live with cross-node encrypted Noise handshake, 5/5 ICMP ping (0% loss), and encrypted Prometheus + Podman HTTP scraping over <code>wg0</code>.</li>
+                  <li><strong>Real <code>S2MPS17</code> ACPM PMIC Regulators</strong> — 8 pinned Exynos 8895 ACPM patches expose live <code>s2mps17-ldo32/33/34/35/38</code> kernel regulators powering <code>FTS8CD56</code> touch (<code>1.85 V</code> / <code>3.30 V</code>).</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="ui-showcase" class="section" aria-labelledby="ui-heading">
+      <div class="container">
+        <h2 id="ui-heading">Native Zero-Dependency DRM/KMS &amp; Touch UI (<code>spiral-drm-ui</code> v2)</h2>
+        <p class="section-sub">67 KiB stripped <code>libc</code>-only C binary running directly in early userspace without X11, Wayland, or Mesa — 5 tabs (<code>STATUS</code>, <code>SVCS</code>, <code>LOGS</code>, <code>NET</code>, <code>POWER</code>), 60-sample Temp/SoC sparklines, AMOLED software dimmer (<code>100%/60%/30%</code>), and OLED idle burn-in sleep.</p>
+
+        <div class="gallery-grid">
+          <figure class="media-card media-wide">
+            <img
+              src="assets/s8plus-r29-telemetry.png"
+              alt="Physical Samsung Galaxy S8+ live telemetry and multi-SoC support matrix"
+              width="1360"
+              height="720"
+              loading="lazy"
+            >
+            <figcaption>Multi-SoC hardware matrix and live physical Galaxy S8+ telemetry.</figcaption>
+          </figure>
+
+          <figure class="media-card">
+            <img
+              src="assets/spiral-drm-ui-showcase.png"
+              alt="spiral-drm-ui 3-panel showcase: STATUS, sticky summary header, and 24/7 power guard"
+              width="1236"
+              height="825"
+              loading="lazy"
+            >
+            <figcaption>Zero-flicker double-buffered page flips, pinned sticky header, and 24/7 battery guard UI.</figcaption>
+          </figure>
+
+          <figure class="media-card media-portrait">
+            <img
+              src="assets/spiral-drm-ui-demo.gif"
+              alt="Animated spiral-drm-ui touch scroll, sticky header, log filter, and tab walkthrough"
+              width="388"
+              height="789"
+              loading="lazy"
+            >
+            <figcaption>60 FPS inertia touch scrolling, <code>[ERR ONLY]</code> kernel log filter, and tab switching.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart" class="section section-alt" aria-labelledby="quickstart-heading">
+      <div class="container">
+        <h2 id="quickstart-heading">Offline Verification &amp; Reproducible Builder</h2>
+        <p class="section-sub">Validate the Rust catalog, all device port profiles, C verifiers, Python pipeline, and QEMU ARM64 qualification locally — zero phone hardware required.</p>
+
+        <div class="code-grid">
+          <article class="code-card">
+            <h3>1. Verify Repository Offline</h3>
+            <pre><code>git clone https://github.com/Jeon1691/spiral-galaxy.git
+cd spiral-galaxy
+
+# Rust catalog, CLI &amp; declarative port validation
+cargo test --locked --workspace
+for p in devices/*/*/port.json; do
+  cargo run --locked -p spiral-cli -- port validate "$p"
+done
+
+# Python unit tests (51 tests) &amp; QEMU scaffold dry-run
+python3 -m unittest discover -s tests -v
+python3 tools/run_qemu_scaffold.py --port devices/qemu/arm64-virt/port.json --mode dry-run</code></pre>
+          </article>
+
+          <article class="code-card">
+            <h3>2. Pull Prebuilt Multi-Arch Builder (GHCR)</h3>
+            <pre><code># Multi-arch (linux/amd64 + linux/arm64) Debian 12 builder
+docker pull ghcr.io/jeon1691/spiral-galaxy-builder:latest
+
+# Seal a rootfs or run full validation inside the container
+docker run --rm -it -v "$PWD:/workspace" \
+  ghcr.io/jeon1691/spiral-galaxy-builder:latest \
+  bash -lc "cargo test --locked --workspace &amp;&amp; python3 -m unittest discover -s tests -v"</code></pre>
+          </article>
+        </div>
+
+        <aside class="safety-banner" aria-label="Hardware safety notice">
+          <strong>Hardware Safety Notice:</strong> Never flash boot or partition images built for one hardware model or revision onto another. No proprietary vendor firmware, bootloaders, wireless blobs, or private keys are distributed in SpiralGalaxy. Always capture an offline stock recovery backup before unlocking or flashing any device.
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p><strong>SpiralGalaxy</strong> · Hosted at <code>spiral-galaxy.develicit.dev</code> · Open-source under GPL-2.0-only &amp; MIT.</p>
+      <nav aria-label="Footer links">
+        <a href="https://github.com/Jeon1691/spiral-galaxy" rel="noopener">Repository</a>
+        <a href="https://github.com/Jeon1691/spiral-galaxy/wiki" rel="noopener">Wiki</a>
+        <a href="https://github.com/Jeon1691/spiral-galaxy/releases" rel="noopener">Releases</a>
+        <a href="https://github.com/Jeon1691/spiral-galaxy/pkgs/container/spiral-galaxy-builder" rel="noopener">GHCR Builder</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

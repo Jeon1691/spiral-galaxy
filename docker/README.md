@@ -1,16 +1,27 @@
-# Reproducible SpiralGalaxy Builder Container (`docker/`)
+# SpiralGalaxy Reproducible Builder Container
 
-Build a self-contained Debian 12 Bookworm container with every toolchain needed for SpiralGalaxy (Rust `spiralctl`, `aarch64-linux-gnu-gcc`, Clang/LLVM for GKI 6.12, OpenSSL, `e2fsprogs`, `dtc`, `lz4`, and `qemu-system-aarch64`):
+Prebuilt multi-arch (`linux/amd64` + `linux/arm64`) Debian 12 builder images are published automatically to GitHub Container Registry (GHCR) by [`.github/workflows/ghcr-builder.yml`](../.github/workflows/ghcr-builder.yml).
+
+## Pull Prebuilt Image (Recommended)
+
+```bash
+docker pull ghcr.io/jeon1691/spiral-galaxy-builder:latest
+
+docker run --rm -it -v "$PWD:/workspace" \
+  ghcr.io/jeon1691/spiral-galaxy-builder:latest \
+  bash -lc "cargo test --locked --workspace && python3 -m unittest discover -s tests -v"
+```
+
+## Build Locally
 
 ```bash
 docker build -f docker/Dockerfile.builder -t spiral-galaxy-builder .
 
-# Run full offline validation & build-plan generation inside the container
-docker run --rm -v "$PWD:/workspace" spiral-galaxy-builder bash -c '
+# Run full offline CI + C verifier compile check + DRM UI self-test
+docker run --rm -v "$PWD:/workspace" spiral-galaxy-builder bash -lc '
+  cargo fmt --all -- --check &&
   cargo test --locked --workspace &&
-  PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v &&
-  python3 tools/build_release.py plan \
-    --port devices/samsung/sm-g955n/port.json \
-    --out /tmp/spiral-build-out
+  python3 -m unittest discover -s tests -v &&
+  make -C runtime/drm-ui && ./runtime/drm-ui/spiral-drm-ui --self-test
 '
 ```

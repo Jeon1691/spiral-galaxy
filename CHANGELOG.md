@@ -6,7 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+Production release adding **live Wi-Fi signed A/B root OTA with automatic rollback**, real **Exynos 8895 `S2MPS17` ACPM PMIC regulators**, **`spiral-drm-ui` v2**, **Prometheus textfile + Grafana fleet observability**, **live cross-node WireGuard `wg0` mesh**, **physical 9-channel CPU/thermal & MAX77865 benchmarks**, **GitHub Pages documentation site (`https://spiral-galaxy.develicit.dev`)**, and **multi-arch GHCR builder containers (`ghcr.io/jeon1691/spiral-galaxy-builder`)**.
+
 ### Added
+- **Project Landing & Documentation Site (`site/`, `.github/workflows/pages.yml`)**:
+  - Deployed to **[`https://spiral-galaxy.develicit.dev`](https://spiral-galaxy.develicit.dev)** via GitHub Pages + Cloudflare DNS with responsive container-query device/benchmark tables, accessible keyboard-navigable evidence tabs, native popover responsive navigation, automatic light/dark `color-scheme`, and zero external CDN dependencies.
+- **Automated Multi-Arch GHCR Builder Container (`.github/workflows/ghcr-builder.yml`, `docker/README.md`)**:
+  - Native `ubuntu-latest` (`linux/amd64`) + `ubuntu-24.04-arm` (`linux/arm64`) multi-arch build publishing `ghcr.io/jeon1691/spiral-galaxy-builder:latest` and semver release tags.
 - **Live Physical Wi-Fi Signed A/B Root OTA & Automatic Rollback (`SM-G955N` `r31`, [`docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md`](docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md))**:
   - Upgraded `runtime/initramfs-common/usr/bin/spiral-autostart-from-userdata`, `spiral-ota-apply`, `spiral-ota-confirm`, and `spiral-debian-server` with JBD2-safe early-boot A/B slot selection, automatic fail-closed fallback to immutable Slot A, partition-offset read-only loopback `SPGROOT1` verification, and read-only `/run/spiral-diag` + `/var/lib/spiral-ota` bind mounts inside Debian.
   - Expanded `devices/samsung/sm-g955n/port.json` and `spiral-write-window.h` to `9 GiB` (`[1 GiB, 10 GiB)`: `8 GiB` ext4 overlay + `1 GiB` Slot-B OTA bay while keeping Slot A permanently kernel read-only).
