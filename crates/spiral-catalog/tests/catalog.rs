@@ -344,7 +344,7 @@ fn validates_real_sm_g988n_port_profile_and_matches_committed_header() {
     let profile = PortProfile::from_file(&root.join("devices/samsung/sm-g988n/port.json")).unwrap();
     assert_eq!(profile.status, PortStatus::HardwareVerified);
     profile.validate_against_catalog(&catalog).unwrap();
-    assert_eq!(profile.write_window_sectors(), (26218496, 26742784));
+    assert_eq!(profile.write_window_sectors(), (26218496, 42995712));
 
     let committed_header = std::fs::read_to_string(
         root.join("devices/samsung/sm-g988n/kernel/patches/spiral-write-window.h"),
@@ -374,7 +374,7 @@ fn validates_real_pixel_10_port_profile_and_matches_committed_header() {
     let profile = PortProfile::from_file(&root.join("devices/google/pixel-10/port.json")).unwrap();
     assert_eq!(profile.status, PortStatus::HardwareVerified);
     profile.validate_against_catalog(&catalog).unwrap();
-    assert_eq!(profile.write_window_sectors(), (38881072, 39405360));
+    assert_eq!(profile.write_window_sectors(), (38881072, 55658288));
 
     let committed_header = std::fs::read_to_string(
         root.join("devices/google/pixel-10/kernel/patches/spiral-write-window.h"),

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "manufacturer": "lenovo",
+  "devices": [
+    {
+      "id": {
+        "manufacturer": "lenovo",
+        "model": "TB350FU",
+        "market": "GLOBAL"
+      },
+      "family": "tab-p11-gen2",
+      "soc": "mt6789",
+      "arch": "aarch64",
+      "native_debian": {
+        "level": "catalog-only",
+        "sources": []
+      },
+      "identity_sources": [
+        "https://pcsupport.lenovo.com/us/en/products/tablets/p-series/tab-p11-2nd-gen"
+      ]
+    }
+  ]
+}

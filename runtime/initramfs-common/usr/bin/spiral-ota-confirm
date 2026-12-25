@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Confirm a healthy A/B OTA trial boot, permanently promoting PENDING_SLOT -> ACTIVE_SLOT.
+# Fails closed unless SpiralGalaxy health checks report DISK_OVERLAY and SPIRAL_DEBIAN_OK.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+STATE_FILE="${1:-/run/spiral-private/persist-state/ota-slots.conf}"
+SLOT_TOOL="${SPIRAL_OTA_SLOT_TOOL:-/usr/bin/spiral-ota-slot}"
+DIAG_DIR="${SPIRAL_DIAG_DIR:-/run/spiral-diag}"
+LOOPBACK_HEALTH="${SPIRAL_LOOPBACK_HEALTH:-/run/spiral-loopback-content/health.txt}"
+
+[ -r "$DIAG_DIR/boot-mode" ] && grep -qx 'DISK_OVERLAY' "$DIAG_DIR/boot-mode" || {
+  echo "OTA_CONFIRM_REFUSED_NOT_DISK_OVERLAY" >&2
+  exit 70
+}
+[ -r "$LOOPBACK_HEALTH" ] && grep -qx 'SPIRAL_DEBIAN_OK' "$LOOPBACK_HEALTH" || {
+  echo "OTA_CONFIRM_REFUSED_HEALTH_NOT_OK" >&2
+  exit 71
+}
+
+"$SLOT_TOOL" confirm "$STATE_FILE"

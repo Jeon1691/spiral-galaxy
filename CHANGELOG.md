@@ -16,6 +16,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - [`sm-g955n-r27-server.fragment`](devices/samsung/sm-g955n/kernel/configs/sm-g955n-r27-server.fragment): Enables `syscon-reboot`/`syscon-poweroff`/`syscon-reboot-mode`, `cgroups v2`, Linux namespaces, `Seccomp`, `nftables`, `WireGuard`, `TUN`, `bridge`/`veth`, `BPF`, and `FUSE`.
   - [`g955n-max77865-input.c`](devices/samsung/sm-g955n/kernel/patches/g955n-max77865-input.c): Safe mutex-protected `/sys/class/power_supply/max77865-wired/charging_enabled` control (`0x15 ↔ 0x14`, preserving `BUCK` + `WDTEN` for `0 mA` USB buck passthrough) and shutdown charge-restore, with expanded host C unit tests.
   - Expanded `SM-G955N` bounded writable window from `256 MiB` to **`8 GiB`** (`[1 GiB, 9 GiB)`), verified in QEMU and on physical `SM-G955N` across `BOOT_COUNT 7 → 11` (including autonomous remote SSH `/sbin/reboot`, zero-touch `nginx` HTTP 200 autostart, and 20 `apt`-installed Debian 12 server packages).
+- **Galaxy S8+ `R28` OCI Containers, 9-Channel TMU Thermal Telemetry & Native `spiral-drm-ui`**:
+  - [`sm-g955n-r28-server.fragment`](devices/samsung/sm-g955n/kernel/configs/sm-g955n-r28-server.fragment) + [`g955n-tmu-hwmon.c`](devices/samsung/sm-g955n/kernel/patches/g955n-tmu-hwmon.c): Verified unmodified `podman run docker.io/library/alpine:3.20` (`SYSVIPC`, `IPC_NS`, `POSIX_MQUEUE`, `CGROUP_BPF`, `fuse-overlayfs`, `/dev/shm`), `caddy 2.6.2` + `prometheus-node-exporter 1.5.0` exporting live 9-channel Exynos 8895 TMU temps (`46–48.6 °C`), `spiral-battery-guard` SoC `thermal_zone` emergency cutoff (`70 °C`), and native `1440×2960 @ 60 Hz` `spiral-drm-ui` + `gpio-keys`.
+- **Multi-Device Server Backport & WireGuard Cluster (`SM-G988N`, `PIXEL-10`, `profiles/cluster/`, `tools/gen_cluster_mesh.py`)**:
+  - Expanded `SM-G988N` and `PIXEL-10` `port.json` + `spiral-write-window.h` to **`8 GiB`** bounded overlays and added full server kernel fragments (`sm-g988n-server.fragment`, `frankel-server-gki-6.12.fragment`) and host C write-window tests.
+  - Added multi-node WireGuard mesh & Prometheus scrape federation generator (`tools/gen_cluster_mesh.py`) and 4th SoC vendor (`lenovo` / MediaTek `mt6789`) catalog target (`catalog/ports/lenovo.json`).
+- **Wi-Fi Remote Signed A/B Root OTA & Automatic Rollback (`verifiers/spiral-ota-slot.c`, `spiral-ota-apply`, `spiral-ota-confirm`, [`docs/OTA-AB-ARCHITECTURE.md`](docs/OTA-AB-ARCHITECTURE.md))**:
+  - Atomic A/B slot state machine with anti-downgrade generation enforcement, pre/post-write `SPGROOT1` verification, trial boot counter, and automatic rollback to known-good slot on unconfirmed boots (`tests/test_ota_ab.py`).
+- **One-Click Reproducible Build & Provisioning Pipeline (`tools/build_release.py`, `docker/Dockerfile.builder`, `tests/test_build_pipeline.py`)**:
+  - Single CLI for offline Ed25519 keygen (`init-keys`), declarative build planning (`plan`), and `SPGROOT1` rootfs sealing/verification (`seal-rootfs` / `verify-seal`), plus a Debian 12 reproducible builder Dockerfile.
 
 ## [0.1.0] - 2026-12-25
 

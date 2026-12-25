@@ -16,8 +16,11 @@ HIGH_PCT="${SPIRAL_BAT_HIGH_PCT:-60}"
 LOW_PCT="${SPIRAL_BAT_LOW_PCT:-45}"
 MAX_TEMP_C10="${SPIRAL_BAT_MAX_TEMP_C10:-420}"
 RESUME_TEMP_C10="${SPIRAL_BAT_RESUME_TEMP_C10:-380}"
+SOC_MAX_TEMP_C10="${SPIRAL_SOC_MAX_TEMP_C10:-700}"
+SOC_RESUME_TEMP_C10="${SPIRAL_SOC_RESUME_TEMP_C10:-600}"
 INTERVAL="${SPIRAL_BAT_INTERVAL:-30}"
 SYSFS_ROOT=""
+THERMAL_ROOT=""
 STATUS_FILE="/run/spiral-diag/battery-guard"
 MODE="once"
 
@@ -25,30 +28,34 @@ usage() {
   cat <<'USAGE' >&2
 Usage: spiral-battery-guard [--once | --daemon] [--high PCT] [--low PCT]
                             [--max-temp C10] [--resume-temp C10]
+                            [--soc-max-temp C10] [--soc-resume-temp C10]
                             [--interval SEC] [--sysfs-root PATH]
-                            [--status-file PATH]
+                            [--thermal-root PATH] [--status-file PATH]
 USAGE
   exit 64
 }
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --once)        MODE="once"; shift ;;
-    --daemon)      MODE="daemon"; shift ;;
-    --high)        HIGH_PCT="$2"; shift 2 ;;
-    --low)         LOW_PCT="$2"; shift 2 ;;
-    --max-temp)    MAX_TEMP_C10="$2"; shift 2 ;;
-    --resume-temp) RESUME_TEMP_C10="$2"; shift 2 ;;
-    --interval)    INTERVAL="$2"; shift 2 ;;
-    --sysfs-root)  SYSFS_ROOT="$2"; shift 2 ;;
-    --status-file) STATUS_FILE="$2"; shift 2 ;;
-    -h|--help)     usage ;;
-    *)             echo "Unknown argument: $1" >&2; usage ;;
+    --once)            MODE="once"; shift ;;
+    --daemon)          MODE="daemon"; shift ;;
+    --high)            HIGH_PCT="$2"; shift 2 ;;
+    --low)             LOW_PCT="$2"; shift 2 ;;
+    --max-temp)        MAX_TEMP_C10="$2"; shift 2 ;;
+    --resume-temp)     RESUME_TEMP_C10="$2"; shift 2 ;;
+    --soc-max-temp)    SOC_MAX_TEMP_C10="$2"; shift 2 ;;
+    --soc-resume-temp) SOC_RESUME_TEMP_C10="$2"; shift 2 ;;
+    --interval)        INTERVAL="$2"; shift 2 ;;
+    --sysfs-root)      SYSFS_ROOT="$2"; shift 2 ;;
+    --thermal-root)    THERMAL_ROOT="$2"; shift 2 ;;
+    --status-file)     STATUS_FILE="$2"; shift 2 ;;
+    -h|--help)         usage ;;
+    *)                 echo "Unknown argument: $1" >&2; usage ;;
   esac
 done
 
 # Fail-closed validation of hysteresis & thermal limits
-case "$HIGH_PCT$LOW_PCT$MAX_TEMP_C10$RESUME_TEMP_C10$INTERVAL" in
+case "$HIGH_PCT$LOW_PCT$MAX_TEMP_C10$RESUME_TEMP_C10$SOC_MAX_TEMP_C10$SOC_RESUME_TEMP_C10$INTERVAL" in
   *[!0-9]*)
     echo "Numeric parameters required" >&2
     exit 64
@@ -58,8 +65,8 @@ if [ "$LOW_PCT" -lt 10 ] || [ "$HIGH_PCT" -gt 95 ] || [ "$LOW_PCT" -ge "$HIGH_PC
   echo "Invalid SoC window: require 10 <= low ($LOW_PCT) < high ($HIGH_PCT) <= 95" >&2
   exit 64
 fi
-if [ "$RESUME_TEMP_C10" -ge "$MAX_TEMP_C10" ]; then
-  echo "Invalid thermal window: require resume_temp ($RESUME_TEMP_C10) < max_temp ($MAX_TEMP_C10)" >&2
+if [ "$RESUME_TEMP_C10" -ge "$MAX_TEMP_C10" ] || [ "$SOC_RESUME_TEMP_C10" -ge "$SOC_MAX_TEMP_C10" ]; then
+  echo "Invalid thermal window: require resume_temp < max_temp" >&2
   exit 64
 fi
 
@@ -72,6 +79,18 @@ resolve_ps_dir() {
     printf '%s' /run/spiral-usb-control/sys/class/power_supply
   else
     printf '%s' /sys/class/power_supply
+  fi
+}
+
+resolve_thermal_dir() {
+  if [ -n "$THERMAL_ROOT" ]; then
+    printf '%s' "$THERMAL_ROOT"
+    return
+  fi
+  if [ -d /run/spiral-usb-control/sys/class/thermal ]; then
+    printf '%s' /run/spiral-usb-control/sys/class/thermal
+  else
+    printf '%s' /sys/class/thermal
   fi
 }
 
@@ -135,6 +154,16 @@ evaluate_once() {
 
   cap=$(read_int "$bat_dir/capacity" -1)
   temp=$(read_int "$bat_dir/temp" 0)
+  tdir=$(resolve_thermal_dir)
+  soc_temp=0
+  for z in "$tdir"/thermal_zone*; do
+    [ -r "$z/temp" ] || continue
+    mc=$(read_int "$z/temp" 0)
+    if [ "$mc" -gt 0 ] && [ "$mc" -lt 150000 ]; then
+      c10=$((mc / 100))
+      [ "$c10" -gt "$soc_temp" ] && soc_temp="$c10"
+    fi
+  done
   st=$(read_str "$bat_dir/status" "UNKNOWN")
 
   # Hardware charge_stop_level / charge_start_level programming (e.g. Pixel / Google BMS)
@@ -148,14 +177,20 @@ evaluate_once() {
     hw_mode=""
   fi
 
-  # Determine desired charging state with SoC + thermal hysteresis
+  # Determine desired charging state with SoC + battery/SoC thermal hysteresis
   reason="HOLD"
   if [ "$temp" -ge "$MAX_TEMP_C10" ]; then
     PAUSED=1
     reason="THERMAL_PAUSE"
+  elif [ "$soc_temp" -ge "$SOC_MAX_TEMP_C10" ]; then
+    PAUSED=1
+    reason="SOC_THERMAL_PAUSE"
   elif [ "$PAUSED" -eq 1 ] && [ "$temp" -gt "$RESUME_TEMP_C10" ]; then
     PAUSED=1
     reason="THERMAL_HOLD"
+  elif [ "$PAUSED" -eq 1 ] && [ "$soc_temp" -gt "$SOC_RESUME_TEMP_C10" ]; then
+    PAUSED=1
+    reason="SOC_THERMAL_HOLD"
   elif [ "$cap" -ge "$HIGH_PCT" ]; then
     PAUSED=1
     reason="SOC_HIGH_PAUSE"
@@ -187,7 +222,7 @@ evaluate_once() {
   # Re-read hardware status after applying control action
   st=$(read_str "$bat_dir/status" "$st")
 
-  write_status "BATTERY_GUARD cap=${cap}% temp_c10=${temp} status=${st} paused=${PAUSED} reason=${reason} action=${applied} window=${LOW_PCT}-${HIGH_PCT}%"
+  write_status "BATTERY_GUARD cap=${cap}% temp_c10=${temp} soc_c10=${soc_temp} status=${st} paused=${PAUSED} reason=${reason} action=${applied} window=${LOW_PCT}-${HIGH_PCT}%"
 }
 
 if [ "$MODE" = "once" ]; then

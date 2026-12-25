@@ -6,10 +6,10 @@
 #include "../patches/spiral-write-window.h"
 
 int main(void) {
-    /* Exact start and end of [38881072, 39405360) (256 MiB inside Pixel 10 sda35 userdata) */
+    /* Exact start and end of [38881072, 55658288) (8 GiB inside Pixel 10 sda35 userdata) */
     assert(SPIRAL_DATA_FIRST == 38881072ULL);
-    assert(SPIRAL_DATA_LIMIT == 39405360ULL);
-    assert((SPIRAL_DATA_LIMIT - SPIRAL_DATA_FIRST) * 512ULL == 268435456ULL);
+    assert(SPIRAL_DATA_LIMIT == 55658288ULL);
+    assert((SPIRAL_DATA_LIMIT - SPIRAL_DATA_FIRST) * 512ULL == 8589934592ULL);
 
     /* Valid 4 KiB (8-sector) writes at start, middle, and exact end */
     assert(spiral_data_window(SPIRAL_DATA_FIRST, 8));

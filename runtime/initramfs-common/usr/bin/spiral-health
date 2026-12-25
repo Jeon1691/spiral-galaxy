@@ -117,6 +117,24 @@ case "${SSH_ORIGINAL_COMMAND:-status}" in
       done
       break
     done
+    for z in /sys/class/thermal/thermal_zone*; do
+      [ -r "$z/temp" ] || continue
+      zt=$(busybox cat "$z/type" 2>/dev/null | busybox tr '-' '_' || busybox basename "$z")
+      zv=$(busybox cat "$z/temp" 2>/dev/null || continue)
+      printf 'THERMAL_%s=%s\n' "$zt" "$zv"
+      seen=1
+    done
+    for h in /sys/class/hwmon/hwmon*; do
+      [ -d "$h" ] || continue
+      for inp in "$h"/temp*_input; do
+        [ -r "$inp" ] || continue
+        lbl_f="${inp%_input}_label"
+        lbl=$(busybox cat "$lbl_f" 2>/dev/null || busybox basename "$inp")
+        val=$(busybox cat "$inp" 2>/dev/null || continue)
+        printf 'HWMON_%s=%s\n' "$lbl" "$val"
+        seen=1
+      done
+    done
     if [ "$seen" = 0 ]; then printf 'POWER_TELEMETRY=UNAVAILABLE\n'; fi
     ;;
   wifi-config|rootfs-upload) exec /usr/bin/spiral-inbox "$SSH_ORIGINAL_COMMAND" ;;
@@ -132,6 +150,9 @@ END
   wifi|rootfs|autostart|server|ipv4|battery-guard|overlay-size|services)
     f=/run/spiral-diag/$SSH_ORIGINAL_COMMAND
     if [ -r "$f" ]; then busybox cat "$f"; else printf 'SUPERVISOR_PENDING\n'; fi
+    ;;
+  drm-ui-log)
+    if [ -r /run/spiral-diag/drm-ui.log ]; then busybox cat /run/spiral-diag/drm-ui.log; else printf 'NO_DRM_UI_LOG\n'; fi
     ;;
   server-log)
     if [ -r /run/spiral-diag/server.log ]; then busybox cat /run/spiral-diag/server.log; else printf 'NO_SERVER_LOG\n'; fi

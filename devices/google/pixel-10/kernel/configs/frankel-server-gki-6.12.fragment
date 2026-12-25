@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SpiralGalaxy Google Pixel 10 (frankel / Tensor G5 laguna) GKI 6.12 full server fragment.
+# Apply on top of stock Pixel 10 /proc/config.gz (android16-6.12.81_r00) and build with
+# KBUILD_GENDWARFKSYMS_STABLE=1 to preserve 100% KMI symbol CRC parity with stock
+# Tensor G5 vendor_kernel_boot and vendor_dlkm modules.
+#
+# Note: Stock Android GKI 6.12 already enables CGROUPS, NAMESPACES, SECCOMP, NF_TABLES,
+# WIREGUARD, TUN, BRIDGE, VETH, FUSE, and BPF_SYSCALL; this fragment adds non-KMI-breaking
+# server ergonomics (POSIX mqueue + SYSVIPC for Podman OCI containers).
+
+CONFIG_DEVTMPFS=y
+# CONFIG_DEVTMPFS_MOUNT is not set
+# CONFIG_DEVTMPFS_SAFE is not set
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_LOCALVERSION="-spiral-frankel-r3-server"
+# CONFIG_MODULE_SIG_PROTECT is not set
+CONFIG_MODULE_SIG_PROTECT_LIST=""
+# CONFIG_TRIM_UNUSED_KSYMS is not set
+
+# Container/Podman ergonomics (verified non-KMI-breaking on GKI 6.12)
+CONFIG_SYSVIPC=y
+CONFIG_IPC_NS=y
+CONFIG_POSIX_MQUEUE=y

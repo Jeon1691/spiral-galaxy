@@ -64,12 +64,15 @@ busybox mkdir -p "$overlay/sys/fs/cgroup" 2>/dev/null || :
 mountpoint_ok "$overlay/sys/fs/cgroup" || mount -t cgroup2 none "$overlay/sys/fs/cgroup" >> "$log" 2>&1 || :
 mountpoint_ok "$overlay/dev"  || mount --bind /dev "$overlay/dev" >> "$log" 2>&1 || :
 mountpoint_ok "$overlay/dev/pts" || mount -t devpts -o gid=5,mode=620,ptmxmode=0666 devpts "$overlay/dev/pts" >> "$log" 2>&1 || :
+busybox mkdir -m 1777 -p "$overlay/dev/shm" 2>/dev/null || :
+mountpoint_ok "$overlay/dev/shm" || mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$overlay/dev/shm" >> "$log" 2>&1 || :
 mountpoint_ok "$overlay/run"  || mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$overlay/run" >> "$log" 2>&1 || :
 busybox mkdir -m 0755 -p "$overlay/run/sshd" "$overlay/run/lock" >> "$log" 2>&1 || :
 
 # Ensure standard device node & apt/dpkg directory permissions
 busybox chmod 666 /dev/null /dev/zero /dev/urandom /dev/ptmx 2>/dev/null || :
 [ -c /dev/net/tun ] && busybox chmod 666 /dev/net/tun 2>/dev/null || :
+[ -c /dev/fuse ] && busybox chmod 666 /dev/fuse 2>/dev/null || :
 busybox mkdir -p "$overlay/var/cache/apt/archives/partial" "$overlay/var/lib/apt/lists/partial"
 busybox chmod 755 "$overlay/var/cache/apt/archives" "$overlay/var/lib/apt/lists" 2>/dev/null || :
 busybox chown 42:0 "$overlay/var/cache/apt/archives/partial" "$overlay/var/lib/apt/lists/partial" 2>/dev/null || \

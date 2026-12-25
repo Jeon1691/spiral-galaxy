@@ -57,6 +57,7 @@ jobs:
           python3 -m py_compile \
             tools/fetch_upstream_patches.py tools/sboot_sparse.py tools/aosp_sparse.py \
             tools/pack_boot.py tools/pack_gki_v4.py tools/model_gate.py \
+            tools/gen_cluster_mesh.py tools/build_release.py \
             tools/g955n-install-observe.py runtime/initramfs-common/make-initramfs.py
 
       - name: Compile-check C verifiers against template public key
@@ -69,6 +70,7 @@ jobs:
           cc -O2 -Wall -Wextra -Werror verifiers/verify-release.c -o /tmp/v-rel -lcrypto
           cc -O2 -Wall -Wextra -Werror verifiers/spiral-data-toggle.c -o /tmp/v-tog
           cc -O2 -Wall -Wextra -Werror verifiers/spiral-powerctl.c -o /tmp/v-pwr
+          cc -O2 -Wall -Wextra -Werror verifiers/spiral-ota-slot.c -o /tmp/v-ota
 
       - name: Compile-check and self-test native DRM/fbdev status UI
         run: |

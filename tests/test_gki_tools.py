@@ -104,7 +104,7 @@ class AospSparseTests(unittest.TestCase):
         )
         self.assertEqual(blk, 4096)
         self.assertEqual(raw_prefix, 768 * 1024 * 1024 + 4096)
-        self.assertEqual(zf_range, (1024 * 1024 * 1024, 256 * 1024 * 1024))
+        self.assertEqual(zf_range, (1024 * 1024 * 1024, 8 * 1024 * 1024 * 1024))
         self.assertEqual(max_sectors, 212392104)
 
         with self.assertRaises(ValueError):

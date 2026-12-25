@@ -32,7 +32,7 @@
     "sealed_root_bytes": 805306368,
     "seal_area_bytes": 4096,
     "writable_offset_bytes": 1073741824,
-    "writable_length_bytes": 268435456,
+    "writable_length_bytes": 8589934592,
     "sparse_format": "aosp-28x12"
   },
   "network": {

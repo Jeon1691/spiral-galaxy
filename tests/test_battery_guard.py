@@ -70,6 +70,37 @@ class BatteryGuardTests(unittest.TestCase):
             self.assertIn("paused=1 reason=THERMAL_PAUSE action=CHARGING_ENABLED=0", r.stdout)
             self.assertEqual((bat / "charging_enabled").read_text(encoding="utf-8").strip(), "0")
 
+    def test_soc_thermal_zone_fallback_pauses_only_above_soc_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            ps = tdp / "ps"
+            bat = ps / "max77865-battery"
+            wired = ps / "max77865-wired"
+            tz = tdp / "thermal/thermal_zone0"
+            bat.mkdir(parents=True)
+            wired.mkdir(parents=True)
+            tz.mkdir(parents=True)
+            status = tdp / "guard.status"
+
+            # Normal Exynos 8895 SoC temp (48.6 C) at low SoC (40%) must allow charging
+            (bat / "capacity").write_text("40\n", encoding="utf-8")
+            (bat / "status").write_text("Charging\n", encoding="utf-8")
+            (wired / "charging_enabled").write_text("1\n", encoding="utf-8")
+            (tz / "temp").write_text("48606\n", encoding="utf-8")
+
+            r_ok = self._run_guard(ps, status, "--thermal-root", str(tdp / "thermal"))
+            self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+            self.assertIn("soc_c10=486", r_ok.stdout)
+            self.assertIn("paused=0 reason=SOC_LOW_RESUME action=CHARGING_ENABLED=1", r_ok.stdout)
+
+            # Overheating SoC (72.5 C >= 70.0 C) must pause charging immediately
+            (tz / "temp").write_text("72500\n", encoding="utf-8")
+            r_hot = self._run_guard(ps, status, "--thermal-root", str(tdp / "thermal"))
+            self.assertEqual(r_hot.returncode, 0, r_hot.stderr)
+            self.assertIn("soc_c10=725", r_hot.stdout)
+            self.assertIn("paused=1 reason=SOC_THERMAL_PAUSE action=CHARGING_ENABLED=0", r_hot.stdout)
+            self.assertEqual((wired / "charging_enabled").read_text(encoding="utf-8").strip(), "0")
+
     def test_google_bms_hardware_thresholds_and_monitor_only_fallback(self):
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)

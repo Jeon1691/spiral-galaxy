@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "cluster_name": "spiral-home",
+  "mesh_cidr": "10.77.0.0/24",
+  "nodes": [
+    {
+      "name": "node-s8plus",
+      "role": "gateway",
+      "port_profile": "devices/samsung/sm-g955n/port.json",
+      "mesh_ip": "10.77.0.1",
+      "listen_port": 51820,
+      "metrics_port": 9100
+    },
+    {
+      "name": "node-s20ultra",
+      "role": "compute",
+      "port_profile": "devices/samsung/sm-g988n/port.json",
+      "mesh_ip": "10.77.0.2",
+      "listen_port": 51820,
+      "metrics_port": 9100
+    },
+    {
+      "name": "node-pixel10",
+      "role": "compute",
+      "port_profile": "devices/google/pixel-10/port.json",
+      "mesh_ip": "10.77.0.3",
+      "listen_port": 51820,
+      "metrics_port": 9100
+    }
+  ]
+}

@@ -75,3 +75,26 @@ Testing `R26` on physical hardware surfaced four real-world operational gaps. Al
 | `9` | `6.18.0-spiral-g955n-r27` | `BOOT`-only `R27` upgrade | **`7.5 GiB`** (`65536→2097152`) | `CHARGING_ENABLED=0` (`0x14`, `0 mA`) | `10-nginx.sh:OK 20-cron.sh:OK` | **PASS** (zero-touch HTTP 200; caught frozen `0x08` temp) |
 | `10` | `6.18.0-spiral-g955n-r27` | **Remote SSH `/sbin/reboot`** | **`7.5 GiB`** (`2097152x4K`) | `CHARGING_ENABLED=0` (`0x14`, `0 mA`) | `10-nginx.sh:OK 20-cron.sh:OK` | **PASS** (autonomous ~18 s return, zero-touch HTTP 200) |
 | `11` | `6.18.0-spiral-g955n-r27` | `BOOT`-only `R27` temp-fix | **`7.5 GiB`** (`2097152x4K`) | `SOC_HIGH_PAUSE` → `CHARGING_ENABLED=0` (`0x14`, `0 mA`) | `10-nginx.sh:OK 20-cron.sh:OK` | **PASS** (production-ready 24/7 server state) |
+| `13` | `6.18.0-spiral-g955n-r28` | `BOOT`-only `R28` upgrade | **`7.5 GiB`** (`216 MiB` used, `3%`) | `SOC_HIGH_PAUSE` (`soc_c10=486`) → `CHARGING_ENABLED=0` (`0x14`, `0 mA`) | `10-nginx.sh:OK 20-cron.sh:OK 30-node-exporter.sh:OK 40-caddy.sh:OK` | **PASS** (Podman OCI + Caddy + Prometheus TMU + `spiral-drm-ui`) |
+
+---
+
+## 4. `R28` Production Workloads, Exynos 8895 TMU Thermal Sensor & Native `spiral-drm-ui` (Physical Hardware)
+
+Following a clean **2.5-hour continuous burn-in** on `R27` (`uptime 2:33`, `load 0.00`, `POWER_wired_online=1`, `POWER_chg_cnfg00_raw=0x14`, `POWER_current_now=0`, `POWER_current_avg=0.15 mA`, `wdt_kicks=1804`, `0` Wi-Fi errors), `SM-G955N` was upgraded (`BOOT`-only, `USERDATA` untouched) to **`6.18.0-spiral-g955n-r28`** ([`sm-g955n-r28-server.fragment`](../devices/samsung/sm-g955n/kernel/configs/sm-g955n-r28-server.fragment)) and verified live:
+
+- **Unmodified Podman OCI Containers (`podman 4.3.1` + `crun` + `fuse-overlayfs`)**:
+  - Enabled `CONFIG_SYSVIPC=y`, `CONFIG_IPC_NS=y`, `CONFIG_POSIX_MQUEUE=y`, `CONFIG_CGROUP_BPF=y`, `CONFIG_BPF_JIT=y`, and automatic `/dev/shm` `tmpfs` + `/dev/fuse` setup in `spiral-debian-server`.
+  - Pulled and executed `docker.io/library/alpine:3.20` unmodified on physical `SM-G955N`:
+    `PODMAN_FULL_OCI_CONTAINER_OK arch=aarch64 kernel=6.18.0-spiral-g955n-r28 os=PRETTY_NAME="Alpine Linux v3.20"`.
+- **Caddy Reverse Proxy & Prometheus `node_exporter`**:
+  - Deployed `prometheus-node-exporter 1.5.0` (loopback `:9100`) and `caddy 2.6.2` (`:8089` proxying `/api` → `nginx :8088` and `/metrics` → `node_exporter :9100`) via `/etc/spiral/autostart.d/` (`30-node-exporter.sh`, `40-caddy.sh`).
+  - All 4 autostart services came up zero-touch after cold boot (`AUTOSTART_DONE 10-nginx.sh:OK 20-cron.sh:OK 30-node-exporter.sh:OK 40-caddy.sh:OK`), consuming only `216 MiB / 7.5 GiB` (`3%`, `7.3 GiB` free).
+- **Calibrated 9-Channel Exynos 8895 Hardware TMU Thermal Telemetry**:
+  - Integrated pinned `GPL-2.0-only` [`g955n-tmu-hwmon.c`](../devices/samsung/sm-g955n/kernel/patches/g955n-tmu-hwmon.c) (`0x10080000` / `0x10084000`, read-only factory two-point trim).
+  - Live physical readings exported through both `spiral-health power` and Prometheus `node_exporter`: `big_cpu_0=48.606 °C`, `little_cpu=48.606 °C`, `big_cpu_5=48.0 °C`, `gpu=46.0 °C`, `isp_1=47.0 °C`, `isp_2=46.0 °C` (`thermal_zone0/1` = `48.606 °C`).
+  - `spiral-battery-guard` monitors `soc_c10=486` alongside SoC hysteresis (`70.0 °C` SoC thermal emergency cutoff / `60.0 °C` resume).
+- **Native `1440×2960 @ 60 Hz` `spiral-drm-ui` + Physical Keys**:
+  - `spiral-drm-ui` (66 KB stripped ARM64) rendered at native `1440×2960 @ 60 Hz` over `simpledrm` `/dev/dri/card0` with zero-flicker double-buffered page flips (`SETCRTC_DONE rc=0`, `PAGE_FLIP_OK fb=43 event=COMPLETE`).
+  - `gpio-keys` (`/dev/input/event0`, `Power` / `Volume Up` / `Volume Down` / `Bixby`) bound cleanly for hardware scrolling and OLED sleep/wake. *(Note: `st,stmfts` at `i2c 0x49` returned `-110` (`-ETIMEDOUT`) with SPEEDY-only init on `SKC rev 10`, indicating ACPM touch-rail bring-up is required for full capacitive touch on this revision.)*
+

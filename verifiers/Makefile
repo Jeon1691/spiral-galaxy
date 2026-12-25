@@ -11,7 +11,8 @@ BINS := \
 	spiral-verify-wifi \
 	spiral-verify-release \
 	spiral-data-toggle \
-	spiral-powerctl
+	spiral-powerctl \
+	spiral-ota-slot
 
 .PHONY: all clean
 
@@ -43,6 +44,10 @@ spiral-data-toggle: spiral-data-toggle.c
 	$(STRIP) $@
 
 spiral-powerctl: spiral-powerctl.c
+	$(CC) $(CFLAGS) -static $< -o $@
+	$(STRIP) $@
+
+spiral-ota-slot: spiral-ota-slot.c
 	$(CC) $(CFLAGS) -static $< -o $@
 	$(STRIP) $@
 
