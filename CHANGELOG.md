@@ -6,7 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+Major feature release transforming SpiralGalaxy into a complete **24/7 native Debian 12 ARM64 micro-server, container host, and multi-device platform**, verified live on physical **Samsung Galaxy S8+ (`SM-G955N` `r27`/`r28`/`r29`)** and offline across **QEMU ARM64 `virt` (`vm-verified`)** and **MediaTek `mt6789` (`draft`)**.
+
 ### Added
+- **Release Visuals & English GitHub Wiki (`docs/assets/`, `wiki`)**:
+  - Added 10-page English GitHub Wiki covering architecture, supported devices, 24/7 server operations, native DRM/touch UI, CLI tooling, porting, and stock Android recovery.
+  - Added sanitized live telemetry card (`docs/assets/s8plus-r29-telemetry.png`), 3-panel UI showcase (`docs/assets/spiral-drm-ui-showcase.png`), and animated `spiral-drm-ui` walkthrough (`docs/assets/spiral-drm-ui-demo.gif`).
 - **Full Debian 12 Server Runtime (`runtime/initramfs-common/`, `verifiers/spiral-powerctl.c`)**:
   - `spiral-debian-server` + `spiral-udhcpc.script`: DHCPv4/DNS alongside static IPv6 link-local, `cgroup2` + `/dev/pts` + isolated `/run` `tmpfs` mounts, HTTP `Date:` UTC clock sync for HTTPS `apt`, key-only Debian OpenSSH (`:2223`), fault-isolated `/etc/spiral/autostart.d/*` boot runner, and `spiral-service` CLI.
   - `verifiers/spiral-powerctl.c`: Minimal static `reboot`/`poweroff` utility flushing filesystems before `reboot(2)` for fail-closed initramfs deployments.

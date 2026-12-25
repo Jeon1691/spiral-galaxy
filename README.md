@@ -21,6 +21,27 @@ Millions of capable ARM64 smartphones and tablets become e-waste every year when
 > **Hardware Safety Notice**
 > Never flash boot or partition images built for one hardware model/revision onto another. No proprietary vendor firmware, bootloaders, wireless blobs, or private keys are distributed in this repository.
 
+> **Documentation**: Explore the full **[English GitHub Wiki](https://github.com/Jeon1691/spiral-galaxy/wiki)** for architecture deep-dives, 24/7 micro-server setup, DRM/touch UI, porting guides, and stock Android recovery procedures.
+
+---
+
+## Live Telemetry & Native Touch UI (`v0.2.0`)
+
+<p align="center">
+  <img src="docs/assets/s8plus-r29-telemetry.png" alt="Physical Samsung Galaxy S8+ R29 Live Telemetry and Multi-SoC Matrix" width="880" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/spiral-drm-ui-showcase.png" alt="spiral-drm-ui 3-panel showcase: STATUS, Sticky Summary Header, and 24/7 Power & OLED Guard" width="880" />
+</p>
+
+<details>
+<summary><b>Watch interactive <code>spiral-drm-ui</code> scroll, sticky header, log filter, and tab animation (GIF)</b></summary>
+<p align="center">
+  <img src="docs/assets/spiral-drm-ui-demo.gif" alt="spiral-drm-ui animated demo" width="360" />
+</p>
+</details>
+
 ---
 
 ## Boot & Security Architecture
