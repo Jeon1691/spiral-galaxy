@@ -105,6 +105,7 @@ struct sys_telemetry {
     char usb_ip[64];
     char ssh_port[16];
     char part_dev[32];
+    char state_sz_label[24];
     char boot_mode[64];
     char boot_cnt[32];
     char boot_id[64];
@@ -119,6 +120,7 @@ struct sys_telemetry {
     char bat_st[32];
     long mv;
     long t10;
+    bool temp_is_soc;
     char wlan_op[32];
     char rx_pkts[32];
     char tx_pkts[32];
@@ -1170,6 +1172,50 @@ static void format_klog_line(char *raw, char *out, size_t cap, bool *is_err) {
     *is_err = line_looks_like_error(s, prio);
 }
 
+static bool find_battery_supply_dir(char *out, size_t cap) {
+    DIR *dir = opendir("/sys/class/power_supply");
+    if (dir) {
+        struct dirent *de;
+        while ((de = readdir(dir)) != NULL) {
+            if (de->d_name[0] == '.') continue;
+            char tp[320], cp[320], tval[32] = "";
+            snprintf(tp, sizeof(tp), "/sys/class/power_supply/%s/type", de->d_name);
+            snprintf(cp, sizeof(cp), "/sys/class/power_supply/%s/capacity", de->d_name);
+            if (read_first_line(tp, tval, sizeof(tval)) &&
+                strcmp(tval, "Battery") == 0 &&
+                access(cp, R_OK) == 0) {
+                snprintf(out, cap, "/sys/class/power_supply/%s", de->d_name);
+                closedir(dir);
+                return true;
+            }
+        }
+        closedir(dir);
+    }
+    if (access("/sys/class/power_supply/battery/capacity", R_OK) == 0) {
+        snprintf(out, cap, "/sys/class/power_supply/battery");
+        return true;
+    }
+    return false;
+}
+
+static long read_soc_thermal_c10(void) {
+    DIR *dir = opendir("/sys/class/thermal");
+    if (!dir) return 0;
+    long max_mc = 0;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (strncmp(de->d_name, "thermal_zone", 12) != 0) continue;
+        char tp[320], buf[32] = "";
+        snprintf(tp, sizeof(tp), "/sys/class/thermal/%s/temp", de->d_name);
+        if (read_first_line(tp, buf, sizeof(buf))) {
+            long mc = strtol(buf, NULL, 10);
+            if (mc >= 5000 && mc <= 125000 && mc > max_mc) max_mc = mc;
+        }
+    }
+    closedir(dir);
+    return max_mc / 100;
+}
+
 static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     memset(&t->uts, 0, sizeof(t->uts));
     uname(&t->uts);
@@ -1180,11 +1226,25 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     t->usb_ip[0] = '\0';
     snprintf(t->ssh_port, sizeof(t->ssh_port), "2222");
     t->part_dev[0] = '\0';
+    snprintf(t->state_sz_label, sizeof(t->state_sz_label), "256M RW");
     read_conf_val("SPIRAL_DEVICE_MODEL", t->model, sizeof(t->model));
     read_conf_val("SPIRAL_WIFI_IPV6", t->wifi_ip, sizeof(t->wifi_ip));
     read_conf_val("SPIRAL_USB_IPV6", t->usb_ip, sizeof(t->usb_ip));
     read_conf_val("SPIRAL_SSH_PORT", t->ssh_port, sizeof(t->ssh_port));
     read_conf_val("SPIRAL_PART_DEV", t->part_dev, sizeof(t->part_dev));
+    char state_len_raw[32] = "";
+    read_conf_val("SPIRAL_STATE_LENGTH", state_len_raw, sizeof(state_len_raw));
+    if (state_len_raw[0]) {
+        unsigned long long bytes = strtoull(state_len_raw, NULL, 10);
+        if (bytes >= (1024ULL * 1024ULL * 1024ULL) &&
+            (bytes % (1024ULL * 1024ULL * 1024ULL)) == 0) {
+            snprintf(t->state_sz_label, sizeof(t->state_sz_label), "%lluG RW",
+                     bytes / (1024ULL * 1024ULL * 1024ULL));
+        } else if (bytes >= (1024ULL * 1024ULL)) {
+            snprintf(t->state_sz_label, sizeof(t->state_sz_label), "%lluM RW",
+                     bytes / (1024ULL * 1024ULL));
+        }
+    }
     read_first_line("/sys/firmware/devicetree/base/model", t->dt_model, sizeof(t->dt_model));
 
     snprintf(t->boot_mode, sizeof(t->boot_mode), "BOOTING");
@@ -1210,15 +1270,30 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     read_first_line("/proc/uptime", up_raw, sizeof(up_raw));
     t->up_s = strtol(up_raw, NULL, 10);
 
-    char bat_cap[16] = "0", bat_v[32] = "0", bat_t[32] = "0";
+    char bat_dir[320] = "", bat_cap[16] = "0", bat_v[32] = "0", bat_t[32] = "0";
     snprintf(t->bat_st, sizeof(t->bat_st), "?");
-    read_first_line("/sys/class/power_supply/battery/capacity", bat_cap, sizeof(bat_cap));
-    read_first_line("/sys/class/power_supply/battery/status", t->bat_st, sizeof(t->bat_st));
-    read_first_line("/sys/class/power_supply/battery/voltage_now", bat_v, sizeof(bat_v));
-    read_first_line("/sys/class/power_supply/battery/temp", bat_t, sizeof(bat_t));
+    t->temp_is_soc = false;
+    if (find_battery_supply_dir(bat_dir, sizeof(bat_dir))) {
+        char p[384];
+        snprintf(p, sizeof(p), "%s/capacity", bat_dir);
+        read_first_line(p, bat_cap, sizeof(bat_cap));
+        snprintf(p, sizeof(p), "%s/status", bat_dir);
+        read_first_line(p, t->bat_st, sizeof(t->bat_st));
+        snprintf(p, sizeof(p), "%s/voltage_now", bat_dir);
+        read_first_line(p, bat_v, sizeof(bat_v));
+        snprintf(p, sizeof(p), "%s/temp", bat_dir);
+        read_first_line(p, bat_t, sizeof(bat_t));
+    }
     t->bat_pct = (int)strtol(bat_cap, NULL, 10);
     t->mv = strtol(bat_v, NULL, 10) / 1000;
     t->t10 = strtol(bat_t, NULL, 10);
+    if (t->t10 <= 0) {
+        long soc_t10 = read_soc_thermal_c10();
+        if (soc_t10 > 0) {
+            t->t10 = soc_t10;
+            t->temp_is_soc = true;
+        }
+    }
 
     snprintf(t->wlan_op, sizeof(t->wlan_op), "down");
     snprintf(t->rx_pkts, sizeof(t->rx_pkts), "0");
@@ -1417,8 +1492,9 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
         snprintf(line, sizeof(line), "FIXTURE : %.32s...", t->fixture);
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
         y += lh;
-        snprintf(line, sizeof(line), "STORAGE : %s guarded-sd (768M RO + 256M RW)",
-                 t->part_dev[0] ? t->part_dev : "/dev/sda35");
+        snprintf(line, sizeof(line), "STORAGE : %s guarded-sd (768M RO + %s)",
+                 t->part_dev[0] ? t->part_dev : "/dev/sda24",
+                 t->state_sz_label[0] ? t->state_sz_label : "256M RW");
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
         vy += s1_h + gap;
     }
@@ -1451,8 +1527,9 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
         y = vy + 16;
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "POWER & MEMORY", c_cyan);
         y += lh;
-        snprintf(line, sizeof(line), "BATTERY : %d%%  %s  %ld.%03ldV  %ld.%ldC",
-                 t->bat_pct, t->bat_st, t->mv / 1000, t->mv % 1000, t->t10 / 10, labs(t->t10 % 10));
+        snprintf(line, sizeof(line), "BATTERY : %d%%  %s  %ld.%03ldV  %ld.%ldC%s",
+                 t->bat_pct, t->bat_st, t->mv / 1000, t->mv % 1000,
+                 t->t10 / 10, labs(t->t10 % 10), t->temp_is_soc ? " (SoC)" : "");
         draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
         y += lh - 4;
         draw_bar(ctx, buf, pitch_px, margin + pad_x, y, bar_w, bar_h, t->bat_pct, c_track,
