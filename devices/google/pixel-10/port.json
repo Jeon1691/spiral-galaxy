@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "id": {
+    "manufacturer": "google",
+    "model": "PIXEL-10",
+    "market": "GLOBAL"
+  },
+  "status": "hardware-verified",
+  "devicetree": {
+    "model": "FRANKEL MP based on LGA",
+    "compatible": [
+      "google,lga-frankel",
+      "google,lga"
+    ]
+  },
+  "boot": {
+    "format": "android-boot",
+    "kernel_base": "6.12-gki",
+    "localversion_prefix": "-spiral-frankel",
+    "bootargs_extra": [
+      "bootconfig",
+      "firmware_class.path=/vendor/firmware"
+    ]
+  },
+  "storage": {
+    "partition_name": "userdata",
+    "device_node": "/dev/sda35",
+    "bus_device": "3c400000.ufs",
+    "start_512b": 36783920,
+    "size_512b": 212392104,
+    "logical_block_size": 4096,
+    "sealed_root_bytes": 805306368,
+    "seal_area_bytes": 4096,
+    "writable_offset_bytes": 1073741824,
+    "writable_length_bytes": 268435456,
+    "sparse_format": "aosp-28x12"
+  },
+  "network": {
+    "ssh_port": 2222,
+    "host_alias": "spiral-frankel",
+    "wifi_link_local_ipv6": "fe80::53:47ff:fe10:1010",
+    "usb_link_local_ipv6": "fe80::53:47ff:fe10:1002",
+    "wlan_modules": [
+      "rfkill",
+      "cfg80211",
+      "google-pcie",
+      "bcmdhd4383"
+    ]
+  },
+  "power": {
+    "min_preflight_capacity_pct": 50,
+    "charger_driver": "max77779",
+    "wdt_keepalive": false
+  },
+  "recovery": {
+    "mode": "Google Fastboot (deepspace)",
+    "usb_vid_pid": "18d1:4ee0",
+    "stock_backup_required": true
+  },
+  "qualification_doc": "docs/PIXEL10-QUALIFICATION-20261225.md"
+}

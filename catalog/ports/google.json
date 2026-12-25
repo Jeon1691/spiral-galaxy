@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "manufacturer": "google",
+  "devices": [
+    {
+      "id": {
+        "manufacturer": "google",
+        "model": "PIXEL-10",
+        "market": "GLOBAL"
+      },
+      "family": "pixel-10",
+      "soc": "tensor-g5",
+      "arch": "aarch64",
+      "native_debian": {
+        "level": "hardware-verified",
+        "sources": [
+          "https://android.googlesource.com/kernel/common",
+          "https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/PIXEL10-QUALIFICATION-20261225.md"
+        ]
+      },
+      "identity_sources": [
+        "https://developers.google.com/android/images"
+      ]
+    }
+  ]
+}

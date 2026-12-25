@@ -48,6 +48,10 @@ class DevicePortsTests(unittest.TestCase):
         self.assertEqual(raw_prefix, 768 * 1024 * 1024 + 4096)
         self.assertEqual(max_sectors, 239894528)
 
+    def test_sboot_sparse_rejects_aosp_pixel10_port_profile(self):
+        with self.assertRaises(ValueError):
+            storage_from_port_profile(ROOT / "devices/google/pixel-10/port.json")
+
     def test_pack_boot_v2_repacks_header_and_preserves_dtb(self):
         import struct
         from tools.pack_boot import repack_boot

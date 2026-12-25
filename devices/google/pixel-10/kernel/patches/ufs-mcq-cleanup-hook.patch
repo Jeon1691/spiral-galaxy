@@ -1,0 +1,58 @@
+diff --git a/drivers/android/vendor_hooks.c b/drivers/android/vendor_hooks.c
+index 2fb2a7eec..1d945e8b1 100644
+--- a/drivers/android/vendor_hooks.c
++++ b/drivers/android/vendor_hooks.c
+@@ -168,6 +168,7 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_link_startup);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_dev_cmd_completion);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_wait_for_uic_cmd);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_transfer_rsp_status);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_ufs_mcq_cleanup);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_rvh_f2fs_down_read);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_f2fs_improve_priority);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_f2fs_restore_priority);
+diff --git a/drivers/ufs/core/ufs-mcq.c b/drivers/ufs/core/ufs-mcq.c
+index 6f7df59ce..abfe1a781 100644
+--- a/drivers/ufs/core/ufs-mcq.c
++++ b/drivers/ufs/core/ufs-mcq.c
+@@ -12,6 +12,9 @@
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include "ufshcd-priv.h"
++#include <trace/hooks/ufshcd.h>
++#include <linux/android_kabi.h>
++ANDROID_KABI_DECLONLY(trace_eval_map);
+ #include <linux/delay.h>
+ #include <scsi/scsi_cmnd.h>
+ #include <linux/bitfield.h>
+@@ -574,6 +577,8 @@ int ufshcd_mcq_sq_cleanup(struct ufs_hba *hba, int task_tag)
+ 
+ 	mutex_lock(&hwq->sq_mutex);
+ 
++	trace_android_vh_ufs_mcq_cleanup(hba, task_tag, true);
++
+ 	/* stop the SQ fetching before working on it */
+ 	err = ufshcd_mcq_sq_stop(hba, hwq);
+ 	if (err)
+@@ -601,6 +606,7 @@ int ufshcd_mcq_sq_cleanup(struct ufs_hba *hba, int task_tag)
+ 		err = -ETIMEDOUT;
+ 
+ unlock:
++	trace_android_vh_ufs_mcq_cleanup(hba, task_tag, false);
+ 	mutex_unlock(&hwq->sq_mutex);
+ 	return err;
+ }
+diff --git a/include/trace/hooks/ufshcd.h b/include/trace/hooks/ufshcd.h
+index 9f78fbefc..aefec588a 100644
+--- a/include/trace/hooks/ufshcd.h
++++ b/include/trace/hooks/ufshcd.h
+@@ -86,6 +86,10 @@ DECLARE_HOOK(android_vh_ufs_transfer_rsp_status,
+ 	TP_PROTO(struct ufs_hba *hba, struct ufshcd_lrb *lrbp, struct cq_entry *cqe, int result),
+ 	TP_ARGS(hba, lrbp, cqe, result));
+ 
++DECLARE_HOOK(android_vh_ufs_mcq_cleanup,
++	TP_PROTO(struct ufs_hba *hba, int task_tag, bool start),
++	TP_ARGS(hba, task_tag, start));
++
+ #endif /* _TRACE_HOOK_UFSHCD_H */
+ /* This part must be outside protection */
+ #include <trace/define_trace.h>

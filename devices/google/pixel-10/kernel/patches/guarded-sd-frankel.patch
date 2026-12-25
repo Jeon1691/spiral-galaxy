@@ -1,0 +1,110 @@
+From: SpiralGalaxy <spiralgalaxy@localhost>
+Subject: [PATCH] scsi: sd: enforce read-only default and bounded USERDATA write window on Pixel 10 (frankel)
+
+Force all SCSI disks (UFS LUNs) read-only at probe and mode-sense time, and
+reject all non-READ SCSI requests except FLUSH and WRITE strictly within
+spiral_data_window() ([38881072, 39405360) 512B sectors inside userdata
+/dev/sda35 on google,ufshc@3c400000) after CAP_SYS_ADMIN unlocks the audited
+partition via SPIRAL_ENABLE_DATA.
+---
+--- a/drivers/scsi/sd.c
++++ b/drivers/scsi/sd.c
+@@ -1431,10 +1431,45 @@
+ 	return ret;
+ }
+ 
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include "spiral-write-window.h"
++
++static bool spiral_userdata_writes;
++#define SPIRAL_ENABLE_DATA _IO(0xb7, 0x30)
++#define SPIRAL_DISABLE_DATA _IO(0xb7, 0x31)
++
++static bool spiral_is_audited_ufs(struct scsi_disk *sdkp)
++{
++	struct device *dev;
++	struct resource mmio;
++
++	if (!of_machine_is_compatible("google,lga-frankel") ||
++	    sdkp->device->lun != 0 || sdkp->device->sector_size != 4096 ||
++	    get_capacity(sdkp->disk) != 249176064ULL)
++		return false;
++	for (dev = &sdkp->device->sdev_gendev; dev; dev = dev->parent) {
++		if (of_device_is_compatible(dev->of_node, "google,ufshc") &&
++		    !of_address_to_resource(dev->of_node, 0, &mmio) &&
++		    mmio.start == 0x3c400000)
++			return true;
++	}
++	return false;
++}
++
+ static blk_status_t sd_init_command(struct scsi_cmnd *cmd)
+ {
+ 	struct request *rq = scsi_cmd_to_rq(cmd);
+ 
++	if (req_op(rq) != REQ_OP_READ) {
++		if (!READ_ONCE(spiral_userdata_writes) || !spiral_is_audited_ufs(scsi_disk(rq->q->disk)))
++			return BLK_STS_TARGET;
++		if (req_op(rq) != REQ_OP_FLUSH &&
++		    (req_op(rq) != REQ_OP_WRITE ||
++		     !spiral_data_window(blk_rq_pos(rq), blk_rq_sectors(rq))))
++			return BLK_STS_TARGET;
++	}
++
+ 	switch (req_op(rq)) {
+ 	case REQ_OP_DISCARD:
+ 		switch (scsi_disk(rq->q->disk)->provisioning_mode) {
+@@ -1647,6 +1682,24 @@
+ 	void __user *p = (void __user *)arg;
+ 	int error;
+     
++	if (cmd == SPIRAL_ENABLE_DATA || cmd == SPIRAL_DISABLE_DATA) {
++		if (!capable(CAP_SYS_ADMIN) || !bdev_is_partition(bdev) ||
++		    bdev->bd_start_sect != 36783920ULL ||
++		    bdev_nr_sectors(bdev) != 212392104ULL ||
++		    !spiral_is_audited_ufs(sdkp))
++			return -EPERM;
++		if (cmd == SPIRAL_ENABLE_DATA) {
++			WRITE_ONCE(spiral_userdata_writes, true);
++			set_disk_ro(disk, false);
++		} else {
++			set_disk_ro(disk, 1);
++			WRITE_ONCE(spiral_userdata_writes, false);
++		}
++		return 0;
++	}
++	/* No write path through SCSI passthrough in this kernel profile. */
++	if (of_machine_is_compatible("google,lga-frankel"))
++		return -EOPNOTSUPP;
+ 	SCSI_LOG_IOCTL(1, sd_printk(KERN_INFO, sdkp, "sd_ioctl: disk=%s, "
+ 				    "cmd=0x%x\n", disk->disk_name, cmd));
+ 
+@@ -2968,7 +3021,7 @@
+ 	struct scsi_mode_data data;
+ 	int old_wp = sdkp->write_prot;
+ 
+-	set_disk_ro(sdkp->disk, 0);
++	set_disk_ro(sdkp->disk, true);
+ 	if (sdp->skip_ms_page_3f) {
+ 		sd_first_printk(KERN_NOTICE, sdkp, "Assuming Write Enabled\n");
+ 		return;
+@@ -3006,7 +3059,7 @@
+ 			  "Test WP failed, assume Write Enabled\n");
+ 	} else {
+ 		sdkp->write_prot = ((data.device_specific & 0x80) != 0);
+-		set_disk_ro(sdkp->disk, sdkp->write_prot);
++		set_disk_ro(sdkp->disk, true);
+ 		if (sdkp->first_scan || old_wp != sdkp->write_prot) {
+ 			sd_printk(KERN_NOTICE, sdkp, "Write Protect is %s\n",
+ 				  sdkp->write_prot ? "on" : "off");
+@@ -4034,7 +4087,8 @@
+ 		goto out;
+ 	}
+ 
+-	if (sdkp->security) {
++	set_disk_ro(gd, true); /* SpiralGalaxy read-only default. */
++	if (sdkp->security && !of_machine_is_compatible("google,lga-frankel")) {
+ 		sdkp->opal_dev = init_opal_dev(sdkp, &sd_sec_submit);
+ 		if (sdkp->opal_dev)
+ 			sd_printk(KERN_NOTICE, sdkp, "supports TCG Opal\n");

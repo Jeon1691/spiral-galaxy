@@ -11,7 +11,9 @@ SpiralGalaxy builds directly on the open-source Linux ecosystem and dedicated Ex
 - **Ivaylo Ivanov & `uniLoader` contributors**:
   Exynos 8895 / `dreamlte` and Qualcomm `SM8250` early boot Device Tree foundations and the `uniLoader` stage-2 bootloader used for framebuffer and DTB handoff on Samsung bootloaders.
 - **Linux Kernel Contributors** (`GPL-2.0-only`):
-  Mainline Linux 6.18 ARM64, UFS, DesignWare PCIe, `brcmfmac`, `ext4`, and `overlayfs` subsystems.
+  Mainline Linux 6.18 ARM64, UFS, DesignWare PCIe, `brcmfmac`, `ext4`, `overlayfs`, and Linux VGA `font_8x16.c` bitmap font data.
+- **Android Common Kernel (GKI 6.12) Contributors** (`GPL-2.0-only`):
+  Open-source `android16-6.12.81_r00` GKI base, `KBUILD_GENDWARFKSYMS_STABLE` KMI tooling, and the upstream `android_vh_ufs_mcq_cleanup` UFS MCQ vendor hook (`android16-6.12-2026-12`) enabling binary KMI compatibility with Tensor G5 platform modules on Pixel 10 (`frankel`).
 - **Samsung Open Source / `Samsung_dreamlte_Kernel` reference** (`GPL-2.0-only`):
   Exynos 8895 hardware register layouts (`max77865_charger.c`, `exynos8895-rmem.dtsi`) referenced for diagnosing the MAX77865 charger watchdog and reserved memory map.
 - **Debian Project**:

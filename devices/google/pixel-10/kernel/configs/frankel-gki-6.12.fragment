@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SpiralGalaxy Google Pixel 10 (frankel / Tensor G5 laguna) GKI 6.12 config fragment.
+# Apply on top of stock Pixel 10 /proc/config.gz (android16-6.12.81_r00) and build with
+# KBUILD_GENDWARFKSYMS_STABLE=1 to preserve 100% KMI symbol CRC compatibility with stock
+# Tensor G5 vendor_kernel_boot and vendor_dlkm modules.
+
+CONFIG_DEVTMPFS=y
+# CONFIG_DEVTMPFS_MOUNT is not set
+# CONFIG_DEVTMPFS_SAFE is not set
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_LOCALVERSION="-spiral-frankel-r2"
+# CONFIG_MODULE_SIG_PROTECT is not set
+CONFIG_MODULE_SIG_PROTECT_LIST=""
+# CONFIG_TRIM_UNUSED_KSYMS is not set

@@ -363,6 +363,36 @@ fn validates_real_sm_g988n_port_profile_and_matches_committed_header() {
 }
 
 #[test]
+fn validates_real_pixel_10_port_profile_and_matches_committed_header() {
+    use spiral_catalog::{PortProfile, PortStatus};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let catalog = Catalog::from_directory(&root.join("catalog/ports")).unwrap();
+    let p10 = catalog.exact(&id("google", "PIXEL-10", "GLOBAL")).unwrap();
+    assert_eq!(p10.native_debian.level, EvidenceLevel::HardwareVerified);
+
+    let profile = PortProfile::from_file(&root.join("devices/google/pixel-10/port.json")).unwrap();
+    assert_eq!(profile.status, PortStatus::HardwareVerified);
+    profile.validate_against_catalog(&catalog).unwrap();
+    assert_eq!(profile.write_window_sectors(), (38881072, 39405360));
+
+    let committed_header = std::fs::read_to_string(
+        root.join("devices/google/pixel-10/kernel/patches/spiral-write-window.h"),
+    )
+    .unwrap();
+    assert_eq!(profile.render_write_window_header(), committed_header);
+
+    let conf = profile
+        .render_device_conf("661e8558-1dfd-48ed-a902-4962d95a774a")
+        .unwrap();
+    assert!(conf.contains("SPIRAL_DEVICE_MODEL='PIXEL-10'"));
+    assert!(conf.contains("SPIRAL_PART_NAME='userdata'"));
+    assert!(conf.contains("SPIRAL_PART_DEV='/dev/sda35'"));
+    assert!(conf.contains("SPIRAL_STORAGE_BUS='3c400000.ufs'"));
+    assert!(conf.contains("SPIRAL_WLAN_MODULES='rfkill cfg80211 google-pcie bcmdhd4383'"));
+}
+
+#[test]
 fn validates_template_port_profile_and_rejects_unsafe_port_mutations() {
     use spiral_catalog::PortProfile;
 

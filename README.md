@@ -56,6 +56,7 @@ SpiralGalaxy strictly separates **manufacturer-agnostic shared components** from
 | [`crates/spiral-cli/`](crates/spiral-cli/) | `spiralctl` CLI (`catalog list/lookup`, `port validate/generate-header/render-conf`) |
 | [`crates/spiral-arm64-smoke/`](crates/spiral-arm64-smoke/) | Generic ARM64 hardware/VM identity smoke probe (reads `/etc/spiral-device.conf` or CLI target flags) |
 | [`runtime/initramfs-common/`](runtime/initramfs-common/) | Shared hardened early-userspace init, partition audit, sealed rootfs mount, bounded overlay, and SSH supervisor driven by `/etc/spiral-device.conf` |
+| [`runtime/drm-ui/`](runtime/drm-ui/) | Optional zero-dependency Linux DRM/KMS OLED/framebuffer status dashboard & live console renderer (`spiral-drm-ui`) |
 | [`verifiers/`](verifiers/) | Static C Ed25519/SHA-256 verifiers (`SPGROOT1`, `SPGSSH01`, `SPGWIFI1`, `SPGRFS01`) and kernel write-window toggle |
 | [`devices/<manufacturer>/<model>/`](devices/) | Declarative `port.json`, pinned upstream patch manifest, board patches, and kernel config fragment (start from [`devices/_template/`](devices/_template/)) |
 | [`tools/`](tools/) | Profile-driven host tools (`fetch_upstream_patches.py`, `sboot_sparse.py`, `pack_boot.py`, `collect-physical-boot.sh`, `model_gate.py`) |
@@ -73,6 +74,7 @@ To add a new device port without touching shared Rust, C, or initramfs code, fol
 | `samsung` | `SM-G955N` | `KR` | `exynos8895` | `hardware-verified` | [Port README](devices/samsung/sm-g955n/README.md) · [Qualification](docs/G955N-R25-QUALIFICATION-20261224.md) |
 | `samsung` | `SM-G950N` | `KR` | `exynos8895` | `HOLD` (`external-report`) | [Status](devices/samsung/sm-g950n/README.md) |
 | `samsung` | `SM-G988N` | `KR` | `sm8250` | `hardware-verified` | [Port README](devices/samsung/sm-g988n/README.md) · [Qualification](docs/G988N-QUALIFICATION-20261224.md) |
+| `google` | `PIXEL-10` | `GLOBAL` | `tensor-g5` | `hardware-verified` | [Port README](devices/google/pixel-10/README.md) · [Qualification](docs/PIXEL10-QUALIFICATION-20261225.md) |
 | *Your device* | *Any ARM64 model* | *Exact* | *Any SoC* | *Contributions welcome* | [Port Template](devices/_template/README.md) |
 
 ---
