@@ -1,27 +1,31 @@
-# SpiralGalaxy Native DRM/KMS Touch-Scrollable Status & Console UI (`spiral-drm-ui`)
+# SpiralGalaxy Native DRM/KMS & fbdev Interactive Status UI (`spiral-drm-ui`)
 
-Minimal, zero-external-dependency (`libc`-only, ~67 KB stripped) Linux DRM/KMS status dashboard and live kernel console renderer with native `evdev` touch & volume-key scrolling for SpiralGalaxy devices whose DRM drivers do not expose a `fbcon` console (such as Android GKI VeriSilicon `vs_drm` on Google Pixel 10).
+Minimal, zero-external-dependency (`libc`-only, ~70 KB stripped) Linux DRM/KMS + `fbdev` status dashboard and live kernel console renderer with native `evdev` touch navigation, scrolling, and OLED burn-in protection for SpiralGalaxy ARM64 devices.
 
 ## Features & Architecture
 
-1. **Zero-Flicker Double-Buffered DRM/KMS Pipeline**:
-   - Opens `/dev/dri/card0`, discovers the connected internal DSI/panel connector (`DRM_MODE_CONNECTOR_DSI` preferred) and preferred mode (e.g., `1080×2424 @ 60 Hz` on Pixel 10 `panel-gs-flea`), disables non-main CRTCs, and allocates two `XRGB8888`/`ARGB8888` dumb buffers (`DRM_IOCTL_MODE_CREATE_DUMB` + `DRM_IOCTL_MODE_ADDFB2` + `DRM_IOCTL_MODE_MAP_DUMB`).
-   - Renders into a cached CPU RAM shadow buffer, skips redundant flips when pixels are unchanged, performs an initial `DRM_IOCTL_MODE_SETCRTC` **once**, and uses double-buffered **`DRM_IOCTL_MODE_PAGE_FLIP`** (`DRM_MODE_PAGE_FLIP_EVENT` + `poll` until `DRM_EVENT_FLIP_COMPLETE`) on every subsequent update.
-2. **Safe-Area Layout & Pinned Sticky Summary Header**:
-   - Automatically applies top/bottom/side safe-area insets on tall rounded-corner/punch-hole OLED displays so content never clips into the front camera cutout or curved bezel corners.
-   - When scrolled down, a compact 2-line **Sticky Summary Header** (`SPIRALGALAXY <MODEL> | UP ... [READY]` + `OVERLAY | WIFI | BAT | RAM | scroll %` with an embedded scroll-progress bar) smoothly slides in and stays pinned at the top while cards and the 120-line live `dmesg` log scroll underneath.
-3. **Native `evdev` Touch & Inertia Scrolling**:
-   - Event-driven `poll()` loop over `/dev/input/event*` supporting Linux Multi-Touch Type B (`ABS_MT_SLOT`, `ABS_MT_TRACKING_ID`, `ABS_MT_POSITION_Y`), single-touch (`BTN_TOUCH`, `ABS_Y`), and hardware `KEY_VOLUMEUP`/`KEY_VOLUMEDOWN` fallback.
-   - Runs at ~60 FPS while dragging or decelerating with smooth inertia coasting, and idles at a 2-second telemetry refresh interval with near-zero CPU usage.
-4. **Zero-Subprocess Telemetry**:
-   - Reads directly from `/etc/spiral-device.conf`, `/proc`, `/sys`, `/run/spiral-diag/*`, and `klogctl(SYSLOG_ACTION_READ_ALL)` without spawning subprocesses or requiring Android userland.
+1. **Dual Display Backend (DRM/KMS + `/dev/fb0` Fallback)**:
+   - Prefers Linux DRM/KMS (`/dev/dri/card0`, `DRM_MODE_CONNECTOR_DSI` preferred) with a single initial `DRM_IOCTL_MODE_SETCRTC` followed by zero-flicker double-buffered `DRM_IOCTL_MODE_PAGE_FLIP` (`DRM_MODE_PAGE_FLIP_EVENT` + `poll` until `DRM_EVENT_FLIP_COMPLETE`) from a cached CPU RAM shadow buffer.
+   - Automatically falls back to Linux `fbdev` (`/dev/fb0`, 32-bit `XRGB`/`XBGR` and 16-bit `RGB565`) on boards exposing legacy framebuffers.
+2. **Interactive Touch Tabs, Safe-Area Insets & Sticky Header**:
+   - Bottom navigation bar (`[STATUS]` · `[LOGS]` · `[NET]` · `[POWER]`) inside the bottom safe area.
+   - Automatic rounded-corner / front-camera safe-area insets on tall mobile OLED panels (`1080×2424`, `1440×2960`, etc.).
+   - Smoothly sliding 2-line **Sticky Summary Header** (`SPIRALGALAXY <MODEL> | UP ... [READY]` + `OVERLAY | WIFI | BAT | RAM | % ^TOP`) with an embedded scroll-progress bar; tapping the sticky header jumps back to the top.
+   - Dedicated `LOGS` view with a tappable `[ALL LOGS]` / `[ERR ONLY]` filter pill over the last 120 lines of live kernel `dmesg`.
+3. **Native `evdev` Touch, Volume-Key & Power-Key Support**:
+   - Event-driven `poll()` loop over `/dev/input/event*` supporting Multi-Touch Type B (`ABS_MT_SLOT`, `ABS_MT_TRACKING_ID`, `ABS_MT_POSITION_X/Y`), single-touch (`BTN_TOUCH`, `ABS_X/Y`), `KEY_VOLUMEUP`/`KEY_VOLUMEDOWN` scrolling, and `KEY_POWER` OLED sleep/wake toggle.
+4. **OLED Burn-In Protection**:
+   - Automatically dims `/sys/class/backlight/*` to `0` and presents an all-black pixel buffer after `--idle-sleep-sec` seconds (default `120`, override via `SPIRAL_UI_IDLE_SLEEP_SEC`, `0` disables); wakes instantaneously on any touch or hardware key press.
+5. **Headless CI Smoke Test (`--self-test`)**:
+   - Exercises layout, scrolling, sticky-header tap-to-top, tab switching, log error filtering, and OLED all-black sleep verification on an off-screen `1080×2424` framebuffer with zero hardware required.
 
-## Build (Linux)
+## Build & Self-Test (Linux)
 
-Requires standard Linux kernel UAPI headers (`<drm/drm.h>`, `<linux/input.h>`, provided by `linux-libc-dev` on Debian/Ubuntu or `make headers_install`):
+Requires standard Linux kernel UAPI headers (`<drm/drm.h>`, `<linux/fb.h>`, `<linux/input.h>`, provided by `linux-libc-dev` on Debian/Ubuntu):
 
 ```bash
 make -C runtime/drm-ui
+./runtime/drm-ui/spiral-drm-ui --self-test
 # Cross-compile example for ARM64:
 make -C runtime/drm-ui CC=aarch64-linux-gnu-gcc
 ```

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=SpiralGalaxy Hardened Prometheus Node Exporter (Loopback-Only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=10001
+Group=10001
+ExecStart=/usr/bin/prometheus-node-exporter \
+  --web.listen-address=[::1]:9100 \
+  --collector.disable-defaults \
+  --collector.cpu \
+  --collector.meminfo \
+  --collector.loadavg \
+  --collector.filesystem \
+  --collector.netdev \
+  --collector.thermal_zone \
+  --collector.powersupplyclass \
+  --collector.time
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+MemoryMax=32M
+CPUQuota=10%
+
+[Install]
+WantedBy=multi-user.target

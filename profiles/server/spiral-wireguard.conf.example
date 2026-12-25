@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# SpiralGalaxy WireGuard Mesh Node Template (wg0)
+# Generate keys offline with `wg genkey | tee private.key | wg pubkey > public.key`.
+# NEVER commit real private keys or public endpoints into Git.
+
+[Interface]
+PrivateKey = <REPLACE_WITH_OFFLINE_GENERATED_WG_PRIVATE_KEY>
+Address = fd53:4700::10/64, 10.53.47.10/24
+MTU = 1380
+
+[Peer]
+PublicKey = <REPLACE_WITH_HUB_PUBLIC_KEY>
+Endpoint = wg-hub.example.invalid:51820
+AllowedIPs = fd53:4700::/64, 10.53.47.0/24
+PersistentKeepalive = 25

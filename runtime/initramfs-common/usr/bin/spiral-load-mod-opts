@@ -1,0 +1,181 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Generic Android GKI / Linux early-userspace kernel module parameter forwarder.
+#
+# Linux kernel load_module() applies /proc/cmdline and /proc/bootconfig module
+# parameters only to built-in drivers (=y). Loadable .ko modules inserted via
+# insmod receive only explicitly passed uargs. On Android GKI devices (e.g.
+# Pixel Tensor G5), bootloaders pass critical hardware selection parameters
+# such as gs_drm_connector.panel0_name=... via /proc/cmdline or /proc/bootconfig.
+#
+# Usage:
+#   spiral-load-mod-opts [--cmdline PATH] [--bootconfig PATH] extract <out-file>
+#   spiral-load-mod-opts [--cmdline PATH] [--bootconfig PATH] args-for <module[.ko]> [opts-file]
+#   spiral-load-mod-opts [--cmdline PATH] [--bootconfig PATH] [--modules-dir DIR] \
+#                        [--log PATH] insmod <module.ko> [opts-file]
+set -eu
+
+CMDLINE="/proc/cmdline"
+BOOTCONFIG="/proc/bootconfig"
+MODULES_DIR="/lib/modules"
+LOG_FILE="/run/spiral-diag/mod-load.log"
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --cmdline)
+      CMDLINE="$2"; shift 2 ;;
+    --bootconfig)
+      BOOTCONFIG="$2"; shift 2 ;;
+    --modules-dir)
+      MODULES_DIR="$2"; shift 2 ;;
+    --log)
+      LOG_FILE="$2"; shift 2 ;;
+    --)
+      shift; break ;;
+    -*)
+      echo "Unknown option: $1" >&2; exit 64 ;;
+    *)
+      break ;;
+  esac
+done
+
+[ "$#" -ge 1 ] || { echo "Usage: spiral-load-mod-opts [opts] <extract|args-for|insmod> ..." >&2; exit 64; }
+CMD="$1"
+shift
+
+extract_opts() {
+  awk -v cmd_f="$CMDLINE" -v bc_f="$BOOTCONFIG" '
+    function emit(mod, key, val) {
+      gsub(/-/, "_", mod)
+      # Skip Android libmodprobe-only scheduling hints not recognized by kernel insmod
+      if (key == "" || key == "load_sequential") return
+      if (val ~ /^".*"$/) val = substr(val, 2, length(val) - 2)
+      if (val ~ /[ \t]/) return
+      print mod "\t" key "=" val
+    }
+    FILENAME == cmd_f {
+      s = $0
+      while (length(s) > 0) {
+        sub(/^[ \t]+/, "", s)
+        if (s == "") break
+        tok = ""; in_q = 0; i = 1; n = length(s)
+        while (i <= n) {
+          c = substr(s, i, 1)
+          if (c == "\"") {
+            in_q = !in_q
+            tok = tok c
+          } else if (!in_q && (c == " " || c == "\t")) {
+            break
+          } else {
+            tok = tok c
+          }
+          i++
+        }
+        s = substr(s, i + 1)
+        eq = index(tok, "=")
+        if (eq > 1) {
+          lhs = substr(tok, 1, eq - 1)
+          rhs = substr(tok, eq + 1)
+          dot = index(lhs, ".")
+          if (dot > 1 && dot < length(lhs)) {
+            mod = substr(lhs, 1, dot - 1)
+            key = substr(lhs, dot + 1)
+            if (mod != "androidboot" && index(key, ".") == 0) {
+              emit(mod, key, rhs)
+            }
+          }
+        }
+      }
+    }
+    FILENAME == bc_f {
+      line = $0
+      sub(/^[ \t]+/, "", line)
+      if (line == "" || substr(line, 1, 1) == "#") next
+      eq = index(line, "=")
+      if (eq > 1) {
+        lhs = substr(line, 1, eq - 1)
+        rhs = substr(line, eq + 1)
+        sub(/[ \t]+$/, "", lhs)
+        sub(/^[ \t]+/, "", rhs)
+        sub(/[ \t]+$/, "", rhs)
+        sub(/^kernel\./, "", lhs)
+        dot = index(lhs, ".")
+        if (dot > 1 && dot < length(lhs)) {
+          mod = substr(lhs, 1, dot - 1)
+          key = substr(lhs, dot + 1)
+          if (mod != "androidboot" && index(key, ".") == 0) {
+            emit(mod, key, rhs)
+          }
+        }
+      }
+    }
+  ' $([ -r "$CMDLINE" ] && printf '%s ' "$CMDLINE") $([ -r "$BOOTCONFIG" ] && printf '%s' "$BOOTCONFIG") 2>/dev/null || :
+}
+
+args_for_module() {
+  mod_in="$1"
+  opts_file="${2:-}"
+  mod_base=$(basename "$mod_in" .ko)
+  mod_norm=$(printf '%s' "$mod_base" | tr '-' '_')
+  if [ -n "$opts_file" ] && [ -r "$opts_file" ]; then
+    awk -F'\t' -v m="$mod_norm" '
+      $1 == m {
+        k = $2; sub(/=.*/, "", k)
+        if (!(k in seen)) { seen[k] = 1; order[++n] = k }
+        vals[k] = $2
+      }
+      END {
+        for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? " " : ""), vals[order[i]]
+      }
+    ' "$opts_file"
+  else
+    extract_opts | awk -F'\t' -v m="$mod_norm" '
+      $1 == m {
+        k = $2; sub(/=.*/, "", k)
+        if (!(k in seen)) { seen[k] = 1; order[++n] = k }
+        vals[k] = $2
+      }
+      END {
+        for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? " " : ""), vals[order[i]]
+      }
+    '
+  fi
+}
+
+case "$CMD" in
+  extract)
+    out="${1:-}"
+    if [ -n "$out" ]; then
+      extract_opts > "$out"
+    else
+      extract_opts
+    fi
+    ;;
+  args-for)
+    [ "$#" -ge 1 ] || { echo "args-for requires <module[.ko]>" >&2; exit 64; }
+    args_for_module "$1" "${2:-}"
+    ;;
+  insmod)
+    [ "$#" -ge 1 ] || { echo "insmod requires <module.ko>" >&2; exit 64; }
+    mod_file="$1"
+    opts_file="${2:-}"
+    case "$mod_file" in
+      /*) mod_path="$mod_file" ;;
+      *)  mod_path="${MODULES_DIR}/${mod_file}" ;;
+    esac
+    [ -r "$mod_path" ] || exit 0
+    mod_args=$(args_for_module "$mod_file" "$opts_file")
+    if [ -n "$mod_args" ]; then
+      # shellcheck disable=SC2086
+      if insmod "$mod_path" $mod_args 2>> "$LOG_FILE"; then
+        exit 0
+      fi
+      printf 'INSMOD_OPT_FALLBACK %s (%s)\n' "$mod_file" "$mod_args" >> "$LOG_FILE"
+    fi
+    insmod "$mod_path" 2>> "$LOG_FILE" || printf 'INSMOD_FAIL %s\n' "$mod_file" >> "$LOG_FILE"
+    ;;
+  *)
+    echo "Unknown command: $CMD" >&2
+    exit 64
+    ;;
+esac

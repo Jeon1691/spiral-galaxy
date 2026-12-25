@@ -17,10 +17,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
+      - name: Check Rust formatting and clippy
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run Rust workspace tests
         run: cargo test --locked --workspace
@@ -46,15 +48,16 @@ jobs:
 
       - name: Syntax-check shell scripts and Python tools
         run: |
-          for f in runtime/initramfs-common/init runtime/initramfs-common/usr/bin/spiral-*; do
+          for f in runtime/initramfs-common/init runtime/initramfs-common/usr/bin/spiral-* profiles/server/*.sh; do
             sh -n "$f"
           done
           for f in tools/collect-physical-boot.sh tools/g955n-check-install-readiness.sh tools/g955n-restore-ram.sh tools/g955n-usb.sh tools/validate-vm.sh; do
             bash -n "$f"
           done
           python3 -m py_compile \
-            tools/fetch_upstream_patches.py tools/sboot_sparse.py tools/pack_boot.py \
-            tools/model_gate.py tools/g955n-install-observe.py runtime/initramfs-common/make-initramfs.py
+            tools/fetch_upstream_patches.py tools/sboot_sparse.py tools/aosp_sparse.py \
+            tools/pack_boot.py tools/pack_gki_v4.py tools/model_gate.py \
+            tools/g955n-install-observe.py runtime/initramfs-common/make-initramfs.py
 
       - name: Compile-check C verifiers against template public key
         run: |
@@ -66,9 +69,10 @@ jobs:
           cc -O2 -Wall -Wextra -Werror verifiers/verify-release.c -o /tmp/v-rel -lcrypto
           cc -O2 -Wall -Wextra -Werror verifiers/spiral-data-toggle.c -o /tmp/v-tog
 
-      - name: Compile-check native DRM/KMS status UI
+      - name: Compile-check and self-test native DRM/fbdev status UI
         run: |
           cc -O2 -Wall -Wextra -Werror -Iruntime/drm-ui runtime/drm-ui/spiral-drm-ui.c -o /tmp/spiral-drm-ui
+          /tmp/spiral-drm-ui --self-test
           rm -f /tmp/spiral-drm-ui
 
       - name: Secret and key hygiene check

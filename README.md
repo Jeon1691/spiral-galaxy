@@ -27,20 +27,18 @@ Millions of capable ARM64 smartphones and tablets become e-waste every year when
 
 Every supported port follows the same profile-driven, fail-closed boot pipeline driven by `/etc/spiral-device.conf` (rendered from `port.json`) and `spiral-write-window.h` (generated deterministically by `spiralctl`):
 
-```text
-Stock Device Bootloader (unmodified)
-  └─► Stage-2 Loader / Device Boot Image (per port.json boot format)
-        └─► Mainline Linux Kernel
-              ├─ Block storage read-only by default + kernel write-window guard (spiral-write-window.h)
-              ├─ Board power/charger management & reserved-memory / DMA isolation
-              └─ Shared Hardened Initramfs (runtime/initramfs-common/init)
-                   ├─ 1. Load /etc/spiral-device.conf & verify exact Device Tree model + compatible
-                   ├─ 2. Audit target data partition GPT geometry & read-only state
-                   ├─ 3. Verify sealed Debian ARM64 rootfs (SPGROOT1 Ed25519 + streaming SHA-256)
-                   ├─ 4. Mount ro,noload lower rootfs + verify signed network & SSH hostkey profiles
-                   ├─ 5. Enable kernel write window ONLY for the bounded writable state slice
-                   ├─ 6. Mount bounded overlayfs, increment atomic boot counter, start health service (non-root)
-                   └─ 7. Bring up autonomous networking + key-only forced-command SSH (non-root)
+```mermaid
+flowchart TD
+    BL["Stock Device Bootloader (unmodified)"] --> STAGE["Stage-2 Loader or GKI v4 Boot Images"]
+    STAGE --> KERN["Mainline or Open-Source GKI Linux Kernel"]
+    KERN --> GUARD["SCSI/UFS Read-Only Default + Write-Window Guard"]
+    GUARD --> INIT["Hardened Early Userspace (runtime/initramfs-common)"]
+    INIT --> DT{"Exact DeviceTree Model + Compatible?"}
+    DT -- No --> FAIL["Fail-Closed Fallback (No Storage Mount)"]
+    DT -- Yes --> VERIFY["Verify SPGROOT1 Ed25519 + Streaming SHA-256"]
+    VERIFY --> OVERLAY["Enable Bounded Write Window + Mount Overlayfs"]
+    OVERLAY --> NET["Autonomous Wi-Fi / USB + Key-Only Non-Root SSH"]
+    OVERLAY --> UI["Optional DRM/fbdev Touch UI + Battery Guard"]
 ```
 
 ---
@@ -55,11 +53,12 @@ SpiralGalaxy strictly separates **manufacturer-agnostic shared components** from
 | [`crates/spiral-catalog/`](crates/spiral-catalog/) | Vendor-agnostic Rust catalog & `PortProfile` schema validator + `spiral-write-window.h` / `spiral-device.conf` generator |
 | [`crates/spiral-cli/`](crates/spiral-cli/) | `spiralctl` CLI (`catalog list/lookup`, `port validate/generate-header/render-conf`) |
 | [`crates/spiral-arm64-smoke/`](crates/spiral-arm64-smoke/) | Generic ARM64 hardware/VM identity smoke probe (reads `/etc/spiral-device.conf` or CLI target flags) |
-| [`runtime/initramfs-common/`](runtime/initramfs-common/) | Shared hardened early-userspace init, partition audit, sealed rootfs mount, bounded overlay, and SSH supervisor driven by `/etc/spiral-device.conf` |
-| [`runtime/drm-ui/`](runtime/drm-ui/) | Optional zero-dependency Linux DRM/KMS OLED/framebuffer status dashboard & live console renderer (`spiral-drm-ui`) |
+| [`runtime/initramfs-common/`](runtime/initramfs-common/) | Shared hardened early-userspace init, partition audit, sealed rootfs mount, bounded overlay, GKI boot-option module loader (`spiral-load-mod-opts`), 24/7 battery guard (`spiral-battery-guard`), and SSH supervisor driven by `/etc/spiral-device.conf` |
+| [`runtime/drm-ui/`](runtime/drm-ui/) | Optional zero-dependency Linux DRM/KMS & `fbdev` touch-interactive status dashboard, 120-line live console, sticky summary header, and OLED burn-in sleep (`spiral-drm-ui`) |
+| [`profiles/server/`](profiles/server/) | Hardened 24/7 micro-server workload units (`spiral-battery-guard`, loopback-only Prometheus `node_exporter`, WireGuard mesh template, overlay headroom watchdog) |
 | [`verifiers/`](verifiers/) | Static C Ed25519/SHA-256 verifiers (`SPGROOT1`, `SPGSSH01`, `SPGWIFI1`, `SPGRFS01`) and kernel write-window toggle |
 | [`devices/<manufacturer>/<model>/`](devices/) | Declarative `port.json`, pinned upstream patch manifest, board patches, and kernel config fragment (start from [`devices/_template/`](devices/_template/)) |
-| [`tools/`](tools/) | Profile-driven host tools (`fetch_upstream_patches.py`, `sboot_sparse.py`, `pack_boot.py`, `collect-physical-boot.sh`, `model_gate.py`) |
+| [`tools/`](tools/) | Profile-driven host tools (`fetch_upstream_patches.py`, `sboot_sparse.py`, `aosp_sparse.py`, `pack_boot.py`, `pack_gki_v4.py`, `collect-physical-boot.sh`, `model_gate.py`) |
 | [`tests/`](tests/) | Automated Python unit and schema-conformance tests |
 | [`docs/`](docs/) | Architecture records, preflight decision cards, and hardware qualification reports |
 
@@ -116,7 +115,7 @@ For runtime and verifier build instructions, see [`runtime/README.md`](runtime/R
 
 ---
 
-## License & Credits
+## License, Changelog & Credits
 
 This repository is licensed under the **GNU General Public License v2.0 only (`GPL-2.0-only`)** — see [`LICENSE`](LICENSE).
-Upstream projects, kernel authors, and references are credited in [`CREDITS.md`](CREDITS.md).
+Release notes are tracked in [`CHANGELOG.md`](CHANGELOG.md), and upstream projects, kernel authors, and references are credited in [`CREDITS.md`](CREDITS.md).

@@ -1,0 +1,33 @@
+name: Physical Hardware Report / Bug
+description: Report a boot, storage guard, Wi-Fi, power, or DRM/fbdev UI finding on physical hardware
+title: "[Hardware] <model>: <short summary>"
+labels: ["hardware"]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device Model, Market & Revision
+      placeholder: e.g., google/GLOBAL/PIXEL-10 (MP1.0)
+    validations:
+      required: true
+  - type: input
+    id: kernel
+    attributes:
+      label: Kernel & Initramfs Version
+      placeholder: e.g., 6.12.81-spiral-frankel-r2 / commit SHA
+    validations:
+      required: true
+  - type: textarea
+    id: symptoms
+    attributes:
+      label: Observed Behavior & Sanitized Logs
+      description: Paste sanitized diagnostics (`status`, `boot-info`, `ufs-info`, `drm-ui.log`) with serial numbers, MACs, SSIDs, and host keys redacted.
+    validations:
+      required: true
+  - type: checkboxes
+    id: redaction
+    attributes:
+      label: Redaction Check
+      options:
+        - label: I redacted serial numbers, IMEIs, MAC addresses, Wi-Fi credentials, and SSH host keys from all logs.
+          required: true

@@ -1,0 +1,197 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# SpiralGalaxy 24/7 Battery Longevity & Thermal Guard (spiral-battery-guard).
+#
+# Prevents lithium-ion cell swelling during continuous plugged-in micro-server
+# operation by enforcing a configurable State-of-Charge hysteresis window
+# (default 45%-60%) and a battery temperature cutoff (default 42.0 C).
+#
+# Supports vendor-agnostic power_supply controls across Exynos, Qualcomm, and
+# Google Tensor kernels (input_suspend, charging_enabled, charge_stop_level /
+# charge_start_level), and falls back cleanly to monitor-only telemetry if no
+# writable charger knob is exposed.
+set -eu
+
+HIGH_PCT="${SPIRAL_BAT_HIGH_PCT:-60}"
+LOW_PCT="${SPIRAL_BAT_LOW_PCT:-45}"
+MAX_TEMP_C10="${SPIRAL_BAT_MAX_TEMP_C10:-420}"
+RESUME_TEMP_C10="${SPIRAL_BAT_RESUME_TEMP_C10:-380}"
+INTERVAL="${SPIRAL_BAT_INTERVAL:-30}"
+SYSFS_ROOT=""
+STATUS_FILE="/run/spiral-diag/battery-guard"
+MODE="once"
+
+usage() {
+  cat <<'USAGE' >&2
+Usage: spiral-battery-guard [--once | --daemon] [--high PCT] [--low PCT]
+                            [--max-temp C10] [--resume-temp C10]
+                            [--interval SEC] [--sysfs-root PATH]
+                            [--status-file PATH]
+USAGE
+  exit 64
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --once)        MODE="once"; shift ;;
+    --daemon)      MODE="daemon"; shift ;;
+    --high)        HIGH_PCT="$2"; shift 2 ;;
+    --low)         LOW_PCT="$2"; shift 2 ;;
+    --max-temp)    MAX_TEMP_C10="$2"; shift 2 ;;
+    --resume-temp) RESUME_TEMP_C10="$2"; shift 2 ;;
+    --interval)    INTERVAL="$2"; shift 2 ;;
+    --sysfs-root)  SYSFS_ROOT="$2"; shift 2 ;;
+    --status-file) STATUS_FILE="$2"; shift 2 ;;
+    -h|--help)     usage ;;
+    *)             echo "Unknown argument: $1" >&2; usage ;;
+  esac
+done
+
+# Fail-closed validation of hysteresis & thermal limits
+case "$HIGH_PCT$LOW_PCT$MAX_TEMP_C10$RESUME_TEMP_C10$INTERVAL" in
+  *[!0-9]*)
+    echo "Numeric parameters required" >&2
+    exit 64
+    ;;
+esac
+if [ "$LOW_PCT" -lt 10 ] || [ "$HIGH_PCT" -gt 95 ] || [ "$LOW_PCT" -ge "$HIGH_PCT" ]; then
+  echo "Invalid SoC window: require 10 <= low ($LOW_PCT) < high ($HIGH_PCT) <= 95" >&2
+  exit 64
+fi
+if [ "$RESUME_TEMP_C10" -ge "$MAX_TEMP_C10" ]; then
+  echo "Invalid thermal window: require resume_temp ($RESUME_TEMP_C10) < max_temp ($MAX_TEMP_C10)" >&2
+  exit 64
+fi
+
+resolve_ps_dir() {
+  if [ -n "$SYSFS_ROOT" ]; then
+    printf '%s' "$SYSFS_ROOT"
+    return
+  fi
+  if [ -d /run/spiral-usb-control/sys/class/power_supply ]; then
+    printf '%s' /run/spiral-usb-control/sys/class/power_supply
+  else
+    printf '%s' /sys/class/power_supply
+  fi
+}
+
+read_int() {
+  p="$1"
+  def="$2"
+  if [ -r "$p" ]; then
+    val=$(head -n 1 "$p" 2>/dev/null | tr -d ' \r\n')
+    case "$val" in
+      ''|*[!0-9-]*) printf '%s' "$def" ;;
+      *) printf '%s' "$val" ;;
+    esac
+  else
+    printf '%s' "$def"
+  fi
+}
+
+read_str() {
+  p="$1"
+  def="$2"
+  if [ -r "$p" ]; then
+    val=$(head -n 1 "$p" 2>/dev/null | tr -d '\r\n')
+    [ -n "$val" ] && printf '%s' "$val" || printf '%s' "$def"
+  else
+    printf '%s' "$def"
+  fi
+}
+
+find_knob() {
+  ps_dir="$1"
+  knob="$2"
+  for d in "$ps_dir"/battery "$ps_dir"/main-charger "$ps_dir"/*charger* "$ps_dir"/*; do
+    [ -w "$d/$knob" ] && { printf '%s' "$d/$knob"; return 0; }
+  done
+  return 1
+}
+
+write_status() {
+  line="$1"
+  status_dir=$(dirname "$STATUS_FILE")
+  [ -d "$status_dir" ] || mkdir -p "$status_dir" 2>/dev/null || :
+  printf '%s\n' "$line" > "$STATUS_FILE" 2>/dev/null || :
+  chmod 644 "$STATUS_FILE" 2>/dev/null || :
+  printf '%s\n' "$line"
+}
+
+PAUSED=0
+
+evaluate_once() {
+  ps_dir=$(resolve_ps_dir)
+  bat_dir="$ps_dir/battery"
+  if [ ! -d "$bat_dir" ]; then
+    for cand in "$ps_dir"/*; do
+      [ -r "$cand/capacity" ] && { bat_dir="$cand"; break; }
+    done
+  fi
+  if [ ! -d "$bat_dir" ]; then
+    write_status "BATTERY_GUARD_NO_SUPPLY ps_dir=$ps_dir"
+    return 0
+  fi
+
+  cap=$(read_int "$bat_dir/capacity" -1)
+  temp=$(read_int "$bat_dir/temp" 0)
+  st=$(read_str "$bat_dir/status" "UNKNOWN")
+
+  # Hardware charge_stop_level / charge_start_level programming (e.g. Pixel / Google BMS)
+  stop_knob=""
+  start_knob=""
+  if stop_knob=$(find_knob "$ps_dir" charge_stop_level) && start_knob=$(find_knob "$ps_dir" charge_start_level); then
+    printf '%s\n' "$HIGH_PCT" > "$stop_knob" 2>/dev/null || :
+    printf '%s\n' "$LOW_PCT" > "$start_knob" 2>/dev/null || :
+    hw_mode="HW_THRESHOLDS(${LOW_PCT}-${HIGH_PCT}%)"
+  else
+    hw_mode=""
+  fi
+
+  # Determine desired charging state with SoC + thermal hysteresis
+  reason="HOLD"
+  if [ "$temp" -ge "$MAX_TEMP_C10" ]; then
+    PAUSED=1
+    reason="THERMAL_PAUSE"
+  elif [ "$PAUSED" -eq 1 ] && [ "$temp" -gt "$RESUME_TEMP_C10" ]; then
+    PAUSED=1
+    reason="THERMAL_HOLD"
+  elif [ "$cap" -ge "$HIGH_PCT" ]; then
+    PAUSED=1
+    reason="SOC_HIGH_PAUSE"
+  elif [ "$cap" -ge 0 ] && [ "$cap" -le "$LOW_PCT" ]; then
+    PAUSED=0
+    reason="SOC_LOW_RESUME"
+  elif [ "$PAUSED" -eq 0 ]; then
+    reason="SOC_WINDOW_ALLOW"
+  fi
+
+  # Apply software pause/resume knob if available
+  applied="MONITOR_ONLY"
+  if knob=$(find_knob "$ps_dir" input_suspend); then
+    if [ "$PAUSED" -eq 1 ]; then
+      printf '1\n' > "$knob" 2>/dev/null && applied="INPUT_SUSPEND=1"
+    else
+      printf '0\n' > "$knob" 2>/dev/null && applied="INPUT_SUSPEND=0"
+    fi
+  elif knob=$(find_knob "$ps_dir" charging_enabled); then
+    if [ "$PAUSED" -eq 1 ]; then
+      printf '0\n' > "$knob" 2>/dev/null && applied="CHARGING_ENABLED=0"
+    else
+      printf '1\n' > "$knob" 2>/dev/null && applied="CHARGING_ENABLED=1"
+    fi
+  elif [ -n "$hw_mode" ]; then
+    applied="$hw_mode"
+  fi
+
+  write_status "BATTERY_GUARD cap=${cap}% temp_c10=${temp} status=${st} paused=${PAUSED} reason=${reason} action=${applied} window=${LOW_PCT}-${HIGH_PCT}%"
+}
+
+if [ "$MODE" = "once" ]; then
+  evaluate_once
+else
+  while :; do
+    evaluate_once >/dev/null
+    sleep "$INTERVAL"
+  done
+fi

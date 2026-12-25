@@ -1,0 +1,62 @@
+name: Device Port Request / Submission
+description: Propose or submit a declarative port profile for a new ARM64 mobile device
+title: "[Port] <manufacturer>/<model> (<soc>)"
+labels: ["device-port"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for contributing to SpiralGalaxy! Start from `devices/_template/README.md` and `docs/DEVICE-PORT-STRUCTURE.md`.
+        Remember: never attach proprietary firmware blobs, stock boot images, private keys, or device serial numbers/IMEIs.
+  - type: input
+    id: manufacturer
+    attributes:
+      label: Manufacturer
+      placeholder: e.g., samsung, google, oneplus, xiaomi, fairphone
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Exact Model & Market Code
+      placeholder: e.g., PIXEL-9 / GLOBAL, SM-G988N / KR
+    validations:
+      required: true
+  - type: input
+    id: soc
+    attributes:
+      label: SoC & Kernel Strategy
+      placeholder: e.g., Tensor G4 (Android GKI 6.6/6.12) or Snapdragon 8 Gen 2 (Mainline 6.18)
+    validations:
+      required: true
+  - type: dropdown
+    id: evidence_level
+    attributes:
+      label: Current Evidence Level
+      options:
+        - catalog-only
+        - external-report
+        - vm-verified
+        - hardware-verified
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Boot Format, Storage Geometry & Upstream References
+      description: Share boot image version (v0/v2/v4), UFS/eMMC userdata partition info, Wi-Fi chipset, and upstream mainline/GKI kernel references.
+      placeholder: |
+        - Boot image format: android-boot v4 (init_boot + vendor_kernel_boot)
+        - Bootloader unlock & stock recovery path: ...
+        - Upstream DTS / kernel sources: ...
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety & Hygiene Checklist
+      options:
+        - label: I have verified stock recovery images offline before testing any flashes.
+          required: true
+        - label: This submission contains zero private keys, Wi-Fi passwords, serial numbers, or proprietary vendor blobs.
+          required: true

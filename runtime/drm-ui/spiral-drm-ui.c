@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * spiral-drm-ui: Minimal, zero-dependency DRM/KMS console & status dashboard
- * with native Linux evdev touch & volume-key scrolling for SpiralGalaxy ARM64.
+ * spiral-drm-ui: Minimal, zero-dependency DRM/KMS + fbdev touch-interactive
+ * status dashboard & live kernel console for SpiralGalaxy ARM64 devices.
  *
- * Renders into a cached CPU shadow buffer, copies to the off-screen DRM dumb
- * buffer, and presents with a single initial SETCRTC followed by double-buffered
- * PAGE_FLIP (DRM_MODE_PAGE_FLIP_EVENT + poll until DRM_EVENT_FLIP_COMPLETE)
- * so command-mode MIPI-DSI OLED panels update cleanly with zero flicker.
+ * Features:
+ * - Dual backend: Linux DRM/KMS (/dev/dri/card0, single SETCRTC + double-buffered
+ *   PAGE_FLIP waiting for DRM_EVENT_FLIP_COMPLETE) with automatic /dev/fb0
+ *   fallback (32-bit XRGB/XBGR and 16-bit RGB565).
+ * - Safe-area insets for rounded-corner / punch-hole OLED displays.
+ * - Native evdev multi-touch & volume-key scrolling with 60 FPS inertia.
+ * - Interactive bottom tab bar ([STATUS] [LOGS] [NET] [POWER]), tap-to-top
+ *   pinned sticky summary header, and error-only kernel log filter toggle.
+ * - OLED burn-in protection: configurable idle auto-sleep (backlight off +
+ *   all-black OLED frame) with instant touch or power-button wake.
+ * - Headless `--self-test` mode for offline CI rendering & interaction checks.
  */
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -33,6 +41,7 @@
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_mode.h>
+#include <linux/fb.h>
 #include <linux/input.h>
 
 #include "font8x16.h"
@@ -40,6 +49,22 @@
 #define MAX_INPUT_DEVS 16
 #define MAX_KLOG_LINES 120
 #define KLOG_BUF_BYTES 65536
+#define DEFAULT_IDLE_SLEEP_SEC 120
+
+enum display_backend {
+    BACKEND_NONE = 0,
+    BACKEND_DRM,
+    BACKEND_FBDEV,
+    BACKEND_HEADLESS,
+};
+
+enum ui_tab {
+    TAB_STATUS = 0,
+    TAB_LOGS   = 1,
+    TAB_NET    = 2,
+    TAB_POWER  = 3,
+    TAB_COUNT  = 4,
+};
 
 struct dumb_fb {
     uint32_t handle;
@@ -53,14 +78,21 @@ struct input_dev {
     int fd;
     bool is_touch;
     bool is_mt;
-    bool has_vol_keys;
+    bool has_keys;
+    int abs_min_x;
+    int abs_max_x;
     int abs_min_y;
     int abs_max_y;
     int cur_slot;
     bool active;
+    int raw_x;
     int raw_y;
-    bool have_last_y;
+    bool have_last_pt;
+    int down_screen_x;
+    int down_screen_y;
+    int last_screen_x;
     int last_screen_y;
+    int drag_dist_px;
     char path[64];
     char name[96];
 };
@@ -81,6 +113,7 @@ struct sys_telemetry {
     char fixture[96];
     char wifi_st[128];
     char usb_st[128];
+    char bat_guard[160];
     long up_s;
     int bat_pct;
     char bat_st[32];
@@ -97,9 +130,15 @@ struct sys_telemetry {
     int loaded_mods;
     int klog_count;
     char klog_lines[MAX_KLOG_LINES][128];
+    bool klog_is_err[MAX_KLOG_LINES];
+};
+
+struct rect_hit {
+    int x, y, w, h;
 };
 
 struct spiral_drm {
+    enum display_backend backend;
     int fd;
     uint32_t conn_id;
     uint32_t crtc_id;
@@ -110,6 +149,15 @@ struct spiral_drm {
     bool bgr_order;
     struct drm_mode_modeinfo mode;
     struct dumb_fb fbs[2];
+
+    /* fbdev fallback state */
+    uint8_t *fb_map;
+    size_t fb_map_size;
+    uint32_t fb_line_len;
+    uint32_t fb_bpp;
+
+    /* Shadow buffers (32bpp ARGB/ABGR) */
+    uint32_t shadow_pitch;
     uint32_t *shadow;
     uint32_t *prev_frame;
     size_t frame_bytes;
@@ -123,12 +171,25 @@ struct spiral_drm {
     int clip_top;
     int clip_bot;
 
-    /* Scroll & touch state */
+    /* Interactive UI state */
+    enum ui_tab active_tab;
+    bool log_errors_only;
     int scroll_y;
     int max_scroll_y;
     int velocity_y;
     bool dragging;
     uint64_t last_scroll_ms;
+    uint64_t last_activity_ms;
+    uint64_t idle_sleep_ms;
+    bool screen_sleeping;
+    long saved_brightness;
+
+    /* Interactive hitboxes updated each render */
+    struct rect_hit tab_rects[TAB_COUNT];
+    struct rect_hit sticky_rect;
+    bool sticky_visible;
+    struct rect_hit log_filter_rect;
+    bool log_filter_visible;
 
     /* Input devices */
     struct input_dev inputs[MAX_INPUT_DEVS];
@@ -169,6 +230,10 @@ static int xioctl(int fd, unsigned long req, void *arg) {
         r = ioctl(fd, req, arg);
     } while (r == -1 && errno == EINTR);
     return r;
+}
+
+static bool hit_test(const struct rect_hit *r, int x, int y) {
+    return x >= r->x && x < (r->x + r->w) && y >= r->y && y < (r->y + r->h);
 }
 
 static uint32_t pack_rgb(const struct spiral_drm *ctx, uint8_t r, uint8_t g, uint8_t b) {
@@ -272,199 +337,6 @@ static void draw_text(const struct spiral_drm *ctx, uint32_t *buf, uint32_t pitc
     }
 }
 
-static bool test_bit(const unsigned char *bits, int bit) {
-    return (bits[bit / 8] & (1u << (bit % 8))) != 0;
-}
-
-static bool input_path_open(const struct spiral_drm *ctx, const char *path) {
-    for (int i = 0; i < ctx->num_inputs; i++) {
-        if (strcmp(ctx->inputs[i].path, path) == 0) return true;
-    }
-    return false;
-}
-
-static void scan_input_devices(struct spiral_drm *ctx) {
-    ctx->last_input_scan_ms = monotonic_ms();
-    for (int idx = 0; idx < 32 && ctx->num_inputs < MAX_INPUT_DEVS; idx++) {
-        char path[64];
-        snprintf(path, sizeof(path), "/dev/input/event%d", idx);
-        if (input_path_open(ctx, path)) continue;
-
-        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) continue;
-
-        unsigned char ev_bits[(EV_MAX + 7) / 8];
-        unsigned char abs_bits[(ABS_MAX + 7) / 8];
-        unsigned char key_bits[(KEY_MAX + 7) / 8];
-        memset(ev_bits, 0, sizeof(ev_bits));
-        memset(abs_bits, 0, sizeof(abs_bits));
-        memset(key_bits, 0, sizeof(key_bits));
-
-        bool is_touch = false;
-        bool is_mt = false;
-        bool has_vol = false;
-        int min_y = 0, max_y = (int)ctx->height;
-
-        if (ioctl(fd, EVIOCGBIT(0, sizeof(ev_bits)), ev_bits) >= 0) {
-            if (test_bit(ev_bits, EV_ABS) &&
-                ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs_bits)), abs_bits) >= 0) {
-                struct input_absinfo abs_y;
-                memset(&abs_y, 0, sizeof(abs_y));
-                if (test_bit(abs_bits, ABS_MT_POSITION_Y)) {
-                    is_touch = true;
-                    is_mt = true;
-                    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &abs_y) == 0 &&
-                        abs_y.maximum > abs_y.minimum) {
-                        min_y = abs_y.minimum;
-                        max_y = abs_y.maximum;
-                    }
-                } else if (test_bit(abs_bits, ABS_Y)) {
-                    is_touch = true;
-                    is_mt = false;
-                    if (ioctl(fd, EVIOCGABS(ABS_Y), &abs_y) == 0 &&
-                        abs_y.maximum > abs_y.minimum) {
-                        min_y = abs_y.minimum;
-                        max_y = abs_y.maximum;
-                    }
-                }
-            }
-            if (test_bit(ev_bits, EV_KEY) &&
-                ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) >= 0) {
-                if (test_bit(key_bits, KEY_VOLUMEUP) || test_bit(key_bits, KEY_VOLUMEDOWN)) {
-                    has_vol = true;
-                }
-            }
-        }
-
-        if (!is_touch && !has_vol) {
-            close(fd);
-            continue;
-        }
-
-        struct input_dev *dev = &ctx->inputs[ctx->num_inputs++];
-        memset(dev, 0, sizeof(*dev));
-        dev->fd = fd;
-        dev->is_touch = is_touch;
-        dev->is_mt = is_mt;
-        dev->has_vol_keys = has_vol;
-        dev->abs_min_y = min_y;
-        dev->abs_max_y = max_y;
-        snprintf(dev->path, sizeof(dev->path), "%s", path);
-        if (ioctl(fd, EVIOCGNAME(sizeof(dev->name) - 1), dev->name) < 0) {
-            snprintf(dev->name, sizeof(dev->name), "input%d", idx);
-        }
-
-        if (is_touch && !ctx->has_touch) {
-            ctx->has_touch = true;
-            snprintf(ctx->touch_name, sizeof(ctx->touch_name), "%s", dev->name);
-        }
-        log_msg("INPUT_ATTACH %s name='%s' touch=%d mt=%d vol=%d y=[%d..%d]",
-                dev->path, dev->name, (int)is_touch, (int)is_mt, (int)has_vol,
-                dev->abs_min_y, dev->abs_max_y);
-    }
-}
-
-static void clamp_scroll(struct spiral_drm *ctx) {
-    if (ctx->scroll_y < 0) {
-        ctx->scroll_y = 0;
-        if (!ctx->dragging) ctx->velocity_y = 0;
-    } else if (ctx->scroll_y > ctx->max_scroll_y) {
-        ctx->scroll_y = ctx->max_scroll_y;
-        if (!ctx->dragging) ctx->velocity_y = 0;
-    }
-}
-
-static bool drain_input_dev(struct spiral_drm *ctx, struct input_dev *dev) {
-    struct input_event evs[64];
-    bool changed = false;
-    int span = dev->abs_max_y - dev->abs_min_y;
-    if (span <= 0) span = (int)ctx->height;
-
-    for (;;) {
-        ssize_t n = read(dev->fd, evs, sizeof(evs));
-        if (n <= 0) break;
-        size_t cnt = (size_t)n / sizeof(evs[0]);
-        for (size_t i = 0; i < cnt; i++) {
-            const struct input_event *e = &evs[i];
-            if (dev->is_touch) {
-                if (e->type == EV_ABS) {
-                    if (dev->is_mt) {
-                        if (e->code == ABS_MT_SLOT) {
-                            dev->cur_slot = e->value;
-                        } else if (dev->cur_slot == 0) {
-                            if (e->code == ABS_MT_TRACKING_ID) {
-                                if (e->value >= 0) {
-                                    dev->active = true;
-                                    dev->have_last_y = false;
-                                    ctx->dragging = true;
-                                    ctx->velocity_y = 0;
-                                    ctx->touch_events_seen++;
-                                } else {
-                                    dev->active = false;
-                                    dev->have_last_y = false;
-                                    ctx->dragging = false;
-                                }
-                            } else if (e->code == ABS_MT_POSITION_Y) {
-                                dev->raw_y = e->value;
-                            }
-                        }
-                    } else if (e->code == ABS_Y) {
-                        dev->raw_y = e->value;
-                    }
-                } else if (!dev->is_mt && e->type == EV_KEY && e->code == BTN_TOUCH) {
-                    if (e->value) {
-                        dev->active = true;
-                        dev->have_last_y = false;
-                        ctx->dragging = true;
-                        ctx->velocity_y = 0;
-                        ctx->touch_events_seen++;
-                    } else {
-                        dev->active = false;
-                        dev->have_last_y = false;
-                        ctx->dragging = false;
-                    }
-                } else if (e->type == EV_SYN && e->code == SYN_REPORT && dev->active) {
-                    int sy = (int)(((int64_t)(dev->raw_y - dev->abs_min_y) * (int64_t)ctx->height) / span);
-                    if (!dev->have_last_y) {
-                        dev->last_screen_y = sy;
-                        dev->have_last_y = true;
-                    } else {
-                        int dy = sy - dev->last_screen_y;
-                        if (dy != 0) {
-                            int delta = -dy; /* Finger up -> scroll down */
-                            ctx->scroll_y += delta;
-                            clamp_scroll(ctx);
-                            if (delta > 120) delta = 120;
-                            if (delta < -120) delta = -120;
-                            ctx->velocity_y = (ctx->velocity_y + delta * 2) / 3;
-                            ctx->last_scroll_ms = monotonic_ms();
-                            dev->last_screen_y = sy;
-                            changed = true;
-                        }
-                    }
-                }
-            }
-            if (dev->has_vol_keys && e->type == EV_KEY && (e->value == 1 || e->value == 2)) {
-                int step = (ctx->height >= 2000) ? 240 : 120;
-                if (e->code == KEY_VOLUMEDOWN) {
-                    ctx->scroll_y += step;
-                    ctx->velocity_y = 0;
-                    clamp_scroll(ctx);
-                    ctx->last_scroll_ms = monotonic_ms();
-                    changed = true;
-                } else if (e->code == KEY_VOLUMEUP) {
-                    ctx->scroll_y -= step;
-                    ctx->velocity_y = 0;
-                    clamp_scroll(ctx);
-                    ctx->last_scroll_ms = monotonic_ms();
-                    changed = true;
-                }
-            }
-        }
-    }
-    return changed;
-}
-
 static bool read_first_line(const char *path, char *out, size_t cap) {
     out[0] = '\0';
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -482,7 +354,8 @@ static bool read_first_line(const char *path, char *out, size_t cap) {
     return out[0] != '\0';
 }
 
-static void ensure_backlight(void) {
+static void set_backlight_level(struct spiral_drm *ctx, bool wake_on) {
+    if (ctx->backend == BACKEND_HEADLESS) return;
     const char *roots[] = { "/run/spiral-usb-control/sys/class/backlight", "/sys/class/backlight" };
     for (size_t r = 0; r < 2; r++) {
         DIR *d = opendir(roots[r]);
@@ -495,12 +368,24 @@ static void ensure_backlight(void) {
             snprintf(cur_p, sizeof(cur_p), "%s/%s/brightness", roots[r], de->d_name);
             if (!read_first_line(max_p, max_s, sizeof(max_s))) continue;
             long max_v = strtol(max_s, NULL, 10);
+            if (max_v <= 0) continue;
             long cur_v = 0;
             if (read_first_line(cur_p, cur_s, sizeof(cur_s)))
                 cur_v = strtol(cur_s, NULL, 10);
-            if (max_v > 0 && cur_v <= max_v / 10) {
-                long target = (max_v * 45) / 100;
-                if (target < 1) target = 1;
+
+            long target = cur_v;
+            if (!wake_on) {
+                if (cur_v > 0) ctx->saved_brightness = cur_v;
+                target = 0;
+            } else {
+                if (cur_v <= max_v / 10) {
+                    target = (ctx->saved_brightness > max_v / 10)
+                                 ? ctx->saved_brightness
+                                 : (max_v * 45) / 100;
+                    if (target < 1) target = 1;
+                }
+            }
+            if (target != cur_v) {
                 int fd = open(cur_p, O_WRONLY | O_CLOEXEC);
                 if (fd >= 0) {
                     char buf[32];
@@ -508,13 +393,300 @@ static void ensure_backlight(void) {
                     ssize_t w = write(fd, buf, (size_t)len);
                     (void)w;
                     close(fd);
-                    log_msg("BACKLIGHT %s: %ld -> %ld (max=%ld)", de->d_name, cur_v, target, max_v);
+                    log_msg("BACKLIGHT %s: %ld -> %ld (max=%ld wake=%d)",
+                            de->d_name, cur_v, target, max_v, (int)wake_on);
                 }
             }
         }
         closedir(d);
         return;
     }
+}
+
+static bool test_bit(const unsigned char *bits, int bit) {
+    return (bits[bit / 8] & (1u << (bit % 8))) != 0;
+}
+
+static bool input_path_open(const struct spiral_drm *ctx, const char *path) {
+    for (int i = 0; i < ctx->num_inputs; i++) {
+        if (strcmp(ctx->inputs[i].path, path) == 0) return true;
+    }
+    return false;
+}
+
+static void scan_input_devices(struct spiral_drm *ctx) {
+    ctx->last_input_scan_ms = monotonic_ms();
+    if (ctx->backend == BACKEND_HEADLESS) return;
+
+    for (int idx = 0; idx < 32 && ctx->num_inputs < MAX_INPUT_DEVS; idx++) {
+        char path[64];
+        snprintf(path, sizeof(path), "/dev/input/event%d", idx);
+        if (input_path_open(ctx, path)) continue;
+
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+
+        unsigned char ev_bits[(EV_MAX + 7) / 8];
+        unsigned char abs_bits[(ABS_MAX + 7) / 8];
+        unsigned char key_bits[(KEY_MAX + 7) / 8];
+        memset(ev_bits, 0, sizeof(ev_bits));
+        memset(abs_bits, 0, sizeof(abs_bits));
+        memset(key_bits, 0, sizeof(key_bits));
+
+        bool is_touch = false;
+        bool is_mt = false;
+        bool has_keys = false;
+        int min_x = 0, max_x = (int)ctx->width;
+        int min_y = 0, max_y = (int)ctx->height;
+
+        if (ioctl(fd, EVIOCGBIT(0, sizeof(ev_bits)), ev_bits) >= 0) {
+            if (test_bit(ev_bits, EV_ABS) &&
+                ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs_bits)), abs_bits) >= 0) {
+                struct input_absinfo ax, ay;
+                memset(&ax, 0, sizeof(ax));
+                memset(&ay, 0, sizeof(ay));
+                if (test_bit(abs_bits, ABS_MT_POSITION_Y)) {
+                    is_touch = true;
+                    is_mt = true;
+                    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > ax.minimum) {
+                        min_x = ax.minimum;
+                        max_x = ax.maximum;
+                    }
+                    if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum) {
+                        min_y = ay.minimum;
+                        max_y = ay.maximum;
+                    }
+                } else if (test_bit(abs_bits, ABS_Y)) {
+                    is_touch = true;
+                    is_mt = false;
+                    if (ioctl(fd, EVIOCGABS(ABS_X), &ax) == 0 && ax.maximum > ax.minimum) {
+                        min_x = ax.minimum;
+                        max_x = ax.maximum;
+                    }
+                    if (ioctl(fd, EVIOCGABS(ABS_Y), &ay) == 0 && ay.maximum > ay.minimum) {
+                        min_y = ay.minimum;
+                        max_y = ay.maximum;
+                    }
+                }
+            }
+            if (test_bit(ev_bits, EV_KEY) &&
+                ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) >= 0) {
+                if (test_bit(key_bits, KEY_VOLUMEUP) ||
+                    test_bit(key_bits, KEY_VOLUMEDOWN) ||
+                    test_bit(key_bits, KEY_POWER)) {
+                    has_keys = true;
+                }
+            }
+        }
+
+        if (!is_touch && !has_keys) {
+            close(fd);
+            continue;
+        }
+
+        struct input_dev *dev = &ctx->inputs[ctx->num_inputs++];
+        memset(dev, 0, sizeof(*dev));
+        dev->fd = fd;
+        dev->is_touch = is_touch;
+        dev->is_mt = is_mt;
+        dev->has_keys = has_keys;
+        dev->abs_min_x = min_x;
+        dev->abs_max_x = max_x;
+        dev->abs_min_y = min_y;
+        dev->abs_max_y = max_y;
+        snprintf(dev->path, sizeof(dev->path), "%s", path);
+        if (ioctl(fd, EVIOCGNAME(sizeof(dev->name) - 1), dev->name) < 0) {
+            snprintf(dev->name, sizeof(dev->name), "input%d", idx);
+        }
+
+        if (is_touch && !ctx->has_touch) {
+            ctx->has_touch = true;
+            snprintf(ctx->touch_name, sizeof(ctx->touch_name), "%s", dev->name);
+        }
+        log_msg("INPUT_ATTACH %s name='%s' touch=%d mt=%d keys=%d x=[%d..%d] y=[%d..%d]",
+                dev->path, dev->name, (int)is_touch, (int)is_mt, (int)has_keys,
+                dev->abs_min_x, dev->abs_max_x, dev->abs_min_y, dev->abs_max_y);
+    }
+}
+
+static void clamp_scroll(struct spiral_drm *ctx) {
+    if (ctx->scroll_y < 0) {
+        ctx->scroll_y = 0;
+        if (!ctx->dragging) ctx->velocity_y = 0;
+    } else if (ctx->scroll_y > ctx->max_scroll_y) {
+        ctx->scroll_y = ctx->max_scroll_y;
+        if (!ctx->dragging) ctx->velocity_y = 0;
+    }
+}
+
+static bool handle_tap(struct spiral_drm *ctx, int sx, int sy) {
+    for (int t = 0; t < TAB_COUNT; t++) {
+        if (hit_test(&ctx->tab_rects[t], sx, sy)) {
+            if (ctx->active_tab != (enum ui_tab)t) {
+                ctx->active_tab = (enum ui_tab)t;
+                ctx->scroll_y = 0;
+                ctx->velocity_y = 0;
+                return true;
+            }
+            if (ctx->scroll_y > 0) {
+                ctx->scroll_y = 0;
+                ctx->velocity_y = 0;
+                return true;
+            }
+            return false;
+        }
+    }
+    if (ctx->sticky_visible && hit_test(&ctx->sticky_rect, sx, sy)) {
+        ctx->scroll_y = 0;
+        ctx->velocity_y = 0;
+        return true;
+    }
+    if (ctx->log_filter_visible && hit_test(&ctx->log_filter_rect, sx, sy)) {
+        ctx->log_errors_only = !ctx->log_errors_only;
+        ctx->scroll_y = 0;
+        ctx->velocity_y = 0;
+        return true;
+    }
+    return false;
+}
+
+static bool wake_screen_if_sleeping(struct spiral_drm *ctx) {
+    ctx->last_activity_ms = monotonic_ms();
+    if (ctx->screen_sleeping) {
+        ctx->screen_sleeping = false;
+        set_backlight_level(ctx, true);
+        log_msg("OLED_WAKE");
+        return true;
+    }
+    return false;
+}
+
+static bool drain_input_dev(struct spiral_drm *ctx, struct input_dev *dev) {
+    struct input_event evs[64];
+    bool changed = false;
+    int span_x = dev->abs_max_x - dev->abs_min_x;
+    int span_y = dev->abs_max_y - dev->abs_min_y;
+    if (span_x <= 0) span_x = (int)ctx->width;
+    if (span_y <= 0) span_y = (int)ctx->height;
+
+    for (;;) {
+        ssize_t n = read(dev->fd, evs, sizeof(evs));
+        if (n <= 0) break;
+        size_t cnt = (size_t)n / sizeof(evs[0]);
+        for (size_t i = 0; i < cnt; i++) {
+            const struct input_event *e = &evs[i];
+            if (dev->is_touch) {
+                if (e->type == EV_ABS) {
+                    if (dev->is_mt) {
+                        if (e->code == ABS_MT_SLOT) {
+                            dev->cur_slot = e->value;
+                        } else if (dev->cur_slot == 0) {
+                            if (e->code == ABS_MT_TRACKING_ID) {
+                                if (e->value >= 0) {
+                                    bool woke = wake_screen_if_sleeping(ctx);
+                                    dev->active = !woke; /* Consume wake touch safely */
+                                    dev->have_last_pt = false;
+                                    dev->drag_dist_px = 0;
+                                    ctx->dragging = dev->active;
+                                    ctx->velocity_y = 0;
+                                    ctx->touch_events_seen++;
+                                    if (woke) changed = true;
+                                } else {
+                                    if (dev->active && dev->have_last_pt && dev->drag_dist_px < 24) {
+                                        if (handle_tap(ctx, dev->down_screen_x, dev->down_screen_y)) {
+                                            changed = true;
+                                        }
+                                    }
+                                    dev->active = false;
+                                    dev->have_last_pt = false;
+                                    ctx->dragging = false;
+                                }
+                            } else if (e->code == ABS_MT_POSITION_X) {
+                                dev->raw_x = e->value;
+                            } else if (e->code == ABS_MT_POSITION_Y) {
+                                dev->raw_y = e->value;
+                            }
+                        }
+                    } else if (e->code == ABS_X) {
+                        dev->raw_x = e->value;
+                    } else if (e->code == ABS_Y) {
+                        dev->raw_y = e->value;
+                    }
+                } else if (!dev->is_mt && e->type == EV_KEY && e->code == BTN_TOUCH) {
+                    if (e->value) {
+                        bool woke = wake_screen_if_sleeping(ctx);
+                        dev->active = !woke;
+                        dev->have_last_pt = false;
+                        dev->drag_dist_px = 0;
+                        ctx->dragging = dev->active;
+                        ctx->velocity_y = 0;
+                        ctx->touch_events_seen++;
+                        if (woke) changed = true;
+                    } else {
+                        if (dev->active && dev->have_last_pt && dev->drag_dist_px < 24) {
+                            if (handle_tap(ctx, dev->down_screen_x, dev->down_screen_y)) {
+                                changed = true;
+                            }
+                        }
+                        dev->active = false;
+                        dev->have_last_pt = false;
+                        ctx->dragging = false;
+                    }
+                } else if (e->type == EV_SYN && e->code == SYN_REPORT && dev->active) {
+                    int sx = (int)(((int64_t)(dev->raw_x - dev->abs_min_x) * (int64_t)ctx->width) / span_x);
+                    int sy = (int)(((int64_t)(dev->raw_y - dev->abs_min_y) * (int64_t)ctx->height) / span_y);
+                    ctx->last_activity_ms = monotonic_ms();
+                    if (!dev->have_last_pt) {
+                        dev->down_screen_x = sx;
+                        dev->down_screen_y = sy;
+                        dev->last_screen_x = sx;
+                        dev->last_screen_y = sy;
+                        dev->have_last_pt = true;
+                    } else {
+                        int dx = sx - dev->last_screen_x;
+                        int dy = sy - dev->last_screen_y;
+                        dev->drag_dist_px += (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+                        if (dy != 0 && dev->drag_dist_px >= 12) {
+                            int delta = -dy;
+                            ctx->scroll_y += delta;
+                            clamp_scroll(ctx);
+                            if (delta > 120) delta = 120;
+                            if (delta < -120) delta = -120;
+                            ctx->velocity_y = (ctx->velocity_y + delta * 2) / 3;
+                            ctx->last_scroll_ms = monotonic_ms();
+                            changed = true;
+                        }
+                        dev->last_screen_x = sx;
+                        dev->last_screen_y = sy;
+                    }
+                }
+            }
+            if (dev->has_keys && e->type == EV_KEY && (e->value == 1 || e->value == 2)) {
+                if (e->code == KEY_POWER && e->value == 1) {
+                    if (ctx->screen_sleeping) {
+                        wake_screen_if_sleeping(ctx);
+                    } else {
+                        ctx->screen_sleeping = true;
+                        set_backlight_level(ctx, false);
+                        log_msg("OLED_SLEEP_POWER_KEY");
+                    }
+                    changed = true;
+                } else if (e->code == KEY_VOLUMEDOWN || e->code == KEY_VOLUMEUP) {
+                    if (wake_screen_if_sleeping(ctx)) {
+                        changed = true;
+                    } else {
+                        int step = (ctx->height >= 2000) ? 240 : 120;
+                        ctx->scroll_y += (e->code == KEY_VOLUMEDOWN) ? step : -step;
+                        ctx->velocity_y = 0;
+                        clamp_scroll(ctx);
+                        ctx->last_scroll_ms = monotonic_ms();
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    return changed;
 }
 
 static bool create_dumb_fb(struct spiral_drm *ctx, struct dumb_fb *fb) {
@@ -606,25 +778,28 @@ static void disable_non_main_crtcs(struct spiral_drm *ctx, const uint32_t *crtcs
     }
 }
 
-static bool drm_init(struct spiral_drm *ctx) {
-    memset(ctx, 0, sizeof(*ctx));
-    ctx->fd = -1;
-
-    for (int i = 0; i < 60 && !g_stop; i++) {
-        ctx->fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
-        if (ctx->fd >= 0) break;
-        usleep(500000);
-    }
-    if (ctx->fd < 0) {
-        log_msg("OPEN /dev/dri/card0 failed: %s", strerror(errno));
+static bool alloc_shadow_buffers(struct spiral_drm *ctx, uint32_t pitch_bytes) {
+    ctx->shadow_pitch = pitch_bytes;
+    ctx->frame_bytes = (size_t)pitch_bytes * (size_t)ctx->height;
+    ctx->shadow = (uint32_t *)calloc(1, ctx->frame_bytes);
+    ctx->prev_frame = (uint32_t *)calloc(1, ctx->frame_bytes);
+    if (!ctx->shadow || !ctx->prev_frame) {
+        log_msg("OOM allocating shadow buffers (%zu bytes)", ctx->frame_bytes);
         return false;
     }
+    return true;
+}
+
+static bool try_drm_init(struct spiral_drm *ctx) {
+    ctx->fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    if (ctx->fd < 0) return false;
     (void)xioctl(ctx->fd, DRM_IOCTL_SET_MASTER, NULL);
 
     struct drm_mode_card_res res;
     memset(&res, 0, sizeof(res));
     if (xioctl(ctx->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
-        log_msg("GETRESOURCES(1) failed: %s", strerror(errno));
+        close(ctx->fd);
+        ctx->fd = -1;
         return false;
     }
     uint32_t fbs[32] = {0}, crtcs[32] = {0}, conns[32] = {0}, encs[32] = {0};
@@ -637,7 +812,8 @@ static bool drm_init(struct spiral_drm *ctx) {
     res.connector_id_ptr = (uint64_t)(uintptr_t)conns;
     res.encoder_id_ptr = (uint64_t)(uintptr_t)encs;
     if (xioctl(ctx->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
-        log_msg("GETRESOURCES(2) failed: %s", strerror(errno));
+        close(ctx->fd);
+        ctx->fd = -1;
         return false;
     }
     log_msg("DRM_RES conns=%u crtcs=%u encs=%u", res.count_connectors, res.count_crtcs, res.count_encoders);
@@ -721,29 +897,84 @@ static bool drm_init(struct spiral_drm *ctx) {
     }
 
     if (!found) {
-        log_msg("NO connected DRM connector found");
+        close(ctx->fd);
+        ctx->fd = -1;
         return false;
     }
 
     disable_non_main_crtcs(ctx, crtcs, res.count_crtcs);
 
     if (!create_dumb_fb(ctx, &ctx->fbs[0]) || !create_dumb_fb(ctx, &ctx->fbs[1])) {
+        close(ctx->fd);
+        ctx->fd = -1;
         return false;
     }
+    if (!alloc_shadow_buffers(ctx, ctx->fbs[0].pitch)) return false;
 
-    ctx->frame_bytes = (size_t)ctx->fbs[0].pitch * (size_t)ctx->height;
-    ctx->shadow = (uint32_t *)calloc(1, ctx->frame_bytes);
-    ctx->prev_frame = (uint32_t *)calloc(1, ctx->frame_bytes);
-    if (!ctx->shadow || !ctx->prev_frame) {
-        log_msg("OOM allocating shadow buffers (%zu bytes)", ctx->frame_bytes);
-        return false;
-    }
-
+    ctx->backend = BACKEND_DRM;
+    ctx->initialized = true;
     log_msg("DRM_UI_READY %ux%u pitch=%u fmt=0x%08x fb0=%u fb1=%u",
             ctx->width, ctx->height, ctx->fbs[0].pitch, ctx->format,
             ctx->fbs[0].fb_id, ctx->fbs[1].fb_id);
-    ctx->initialized = true;
     return true;
+}
+
+static bool try_fbdev_init(struct spiral_drm *ctx) {
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return false;
+
+    struct fb_var_screeninfo vinfo;
+    struct fb_fix_screeninfo finfo;
+    memset(&vinfo, 0, sizeof(vinfo));
+    memset(&finfo, 0, sizeof(finfo));
+    if (xioctl(fd, FBIOGET_VSCREENINFO, &vinfo) < 0 ||
+        xioctl(fd, FBIOGET_FSCREENINFO, &finfo) < 0 ||
+        vinfo.xres == 0 || vinfo.yres == 0 ||
+        (vinfo.bits_per_pixel != 32 && vinfo.bits_per_pixel != 16)) {
+        close(fd);
+        return false;
+    }
+
+    size_t map_sz = (size_t)finfo.line_length * (size_t)vinfo.yres;
+    void *ptr = mmap(NULL, map_sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (ptr == MAP_FAILED) {
+        close(fd);
+        return false;
+    }
+
+    ctx->fd = fd;
+    ctx->fb_map = (uint8_t *)ptr;
+    ctx->fb_map_size = map_sz;
+    ctx->fb_line_len = finfo.line_length;
+    ctx->fb_bpp = vinfo.bits_per_pixel;
+    ctx->width = vinfo.xres;
+    ctx->height = vinfo.yres;
+    ctx->vrefresh = 60;
+    ctx->bgr_order = (vinfo.bits_per_pixel == 32 && vinfo.red.offset == 0);
+    if (!alloc_shadow_buffers(ctx, ctx->width * 4u)) {
+        munmap(ptr, map_sz);
+        close(fd);
+        ctx->fd = -1;
+        return false;
+    }
+
+    ctx->backend = BACKEND_FBDEV;
+    ctx->initialized = true;
+    log_msg("FBDEV_UI_READY %ux%u bpp=%u line_len=%u bgr=%d",
+            ctx->width, ctx->height, ctx->fb_bpp, ctx->fb_line_len, (int)ctx->bgr_order);
+    return true;
+}
+
+static bool display_init(struct spiral_drm *ctx) {
+    ctx->fd = -1;
+    for (int i = 0; i < 40 && !g_stop; i++) {
+        if (try_drm_init(ctx)) return true;
+        if (i >= 4 && try_fbdev_init(ctx)) return true;
+        usleep(500000);
+    }
+    if (try_fbdev_init(ctx)) return true;
+    log_msg("OPEN /dev/dri/card0 and /dev/fb0 failed");
+    return false;
 }
 
 static bool wait_for_flip_event(int fd, uint64_t timeout_ms) {
@@ -778,8 +1009,44 @@ static bool wait_for_flip_event(int fd, uint64_t timeout_ms) {
     }
 }
 
+static void present_fbdev(struct spiral_drm *ctx) {
+    uint32_t pitch_px = ctx->shadow_pitch / 4;
+    if (ctx->fb_bpp == 32) {
+        size_t row_bytes = (size_t)ctx->width * 4u;
+        for (uint32_t y = 0; y < ctx->height; y++) {
+            memcpy(ctx->fb_map + (size_t)y * ctx->fb_line_len,
+                   ctx->shadow + (size_t)y * pitch_px,
+                   row_bytes);
+        }
+    } else if (ctx->fb_bpp == 16) {
+        for (uint32_t y = 0; y < ctx->height; y++) {
+            const uint32_t *src = ctx->shadow + (size_t)y * pitch_px;
+            uint16_t *dst = (uint16_t *)(ctx->fb_map + (size_t)y * ctx->fb_line_len);
+            for (uint32_t x = 0; x < ctx->width; x++) {
+                uint32_t p = src[x];
+                uint16_t r = (uint16_t)((p >> 19) & 0x1fu);
+                uint16_t g = (uint16_t)((p >> 10) & 0x3fu);
+                uint16_t b = (uint16_t)((p >> 3) & 0x1fu);
+                dst[x] = (uint16_t)((r << 11) | (g << 5) | b);
+            }
+        }
+    }
+    __sync_synchronize();
+    memcpy(ctx->prev_frame, ctx->shadow, ctx->frame_bytes);
+}
+
 static void drm_present(struct spiral_drm *ctx) {
     if (ctx->crtc_enabled && memcmp(ctx->shadow, ctx->prev_frame, ctx->frame_bytes) == 0) {
+        return;
+    }
+    if (ctx->backend == BACKEND_HEADLESS) {
+        ctx->crtc_enabled = true;
+        memcpy(ctx->prev_frame, ctx->shadow, ctx->frame_bytes);
+        return;
+    }
+    if (ctx->backend == BACKEND_FBDEV) {
+        ctx->crtc_enabled = true;
+        present_fbdev(ctx);
         return;
     }
 
@@ -804,7 +1071,7 @@ static void drm_present(struct spiral_drm *ctx) {
             ctx->crtc_enabled = true;
             memcpy(ctx->prev_frame, ctx->shadow, ctx->frame_bytes);
             ctx->cur = 1 - ctx->cur;
-            ensure_backlight();
+            set_backlight_level(ctx, true);
         }
     } else {
         struct drm_mode_crtc_page_flip flip;
@@ -852,11 +1119,29 @@ static void read_conf_val(const char *key, char *out, size_t cap) {
     fclose(f);
 }
 
-static void format_klog_line(char *raw, char *out, size_t cap) {
+static bool line_looks_like_error(const char *s, int syslog_prio) {
+    if (syslog_prio >= 0 && syslog_prio <= 4) return true; /* EMERG..WARN */
+    char low[160];
+    size_t i = 0;
+    for (; s[i] && i < sizeof(low) - 1; i++) low[i] = (char)tolower((unsigned char)s[i]);
+    low[i] = '\0';
+    return strstr(low, "error") != NULL ||
+           strstr(low, "fail") != NULL ||
+           strstr(low, "warn") != NULL ||
+           strstr(low, "timeout") != NULL ||
+           strstr(low, "panic") != NULL ||
+           strstr(low, "oops") != NULL;
+}
+
+static void format_klog_line(char *raw, char *out, size_t cap, bool *is_err) {
     char *s = raw;
+    int prio = -1;
     if (s[0] == '<') {
         char *gt = strchr(s, '>');
-        if (gt) s = gt + 1;
+        if (gt) {
+            prio = (int)strtol(s + 1, NULL, 10) & 7;
+            s = gt + 1;
+        }
     }
     while (*s == ' ') s++;
     if (s[0] == '[') {
@@ -877,10 +1162,12 @@ static void format_klog_line(char *raw, char *out, size_t cap) {
             }
             while (*msg == ' ') msg++;
             snprintf(out, cap, "[%4.1fs] %s", sec, msg);
+            *is_err = line_looks_like_error(msg, prio);
             return;
         }
     }
     snprintf(out, cap, "%s", s);
+    *is_err = line_looks_like_error(s, prio);
 }
 
 static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
@@ -908,6 +1195,7 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     snprintf(t->fixture, sizeof(t->fixture), "PENDING");
     snprintf(t->wifi_st, sizeof(t->wifi_st), "WAITING");
     snprintf(t->usb_st, sizeof(t->usb_st), "PENDING");
+    snprintf(t->bat_guard, sizeof(t->bat_guard), "INACTIVE (run spiral-battery-guard)");
     read_first_line("/run/spiral-diag/boot-mode", t->boot_mode, sizeof(t->boot_mode));
     read_first_line("/run/spiral-diag/boot-count", t->boot_cnt, sizeof(t->boot_cnt));
     read_first_line("/proc/sys/kernel/random/boot_id", t->boot_id, sizeof(t->boot_id));
@@ -916,6 +1204,7 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     read_first_line("/run/spiral-diag/fixture-sha256", t->fixture, sizeof(t->fixture));
     read_first_line("/run/spiral-diag/wifi", t->wifi_st, sizeof(t->wifi_st));
     read_first_line("/run/spiral-usb.status", t->usb_st, sizeof(t->usb_st));
+    read_first_line("/run/spiral-diag/battery-guard", t->bat_guard, sizeof(t->bat_guard));
 
     char up_raw[64] = "0.0";
     read_first_line("/proc/uptime", up_raw, sizeof(up_raw));
@@ -989,7 +1278,7 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
             p = nl + 1;
         }
         for (int i = 0; i < nlines; i++) {
-            format_klog_line(raw_lines[i], t->klog_lines[i], sizeof(t->klog_lines[i]));
+            format_klog_line(raw_lines[i], t->klog_lines[i], sizeof(t->klog_lines[i]), &t->klog_is_err[i]);
         }
         t->klog_count = nlines;
     }
@@ -997,20 +1286,31 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
 
 static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) {
     uint32_t *buf = ctx->shadow;
-    uint32_t pitch_px = ctx->fbs[0].pitch / 4;
+    uint32_t pitch_px = ctx->shadow_pitch / 4;
+
+    if (ctx->screen_sleeping) {
+        /* Pure zero black frame prevents OLED pixel wear during idle sleep */
+        fill_rect_raw(ctx, buf, pitch_px, 0, 0, (int)ctx->width, (int)ctx->height,
+                      hex_color(ctx, 0x000000));
+        drm_present(ctx);
+        return;
+    }
 
     uint32_t c_bg      = hex_color(ctx, 0x050810);
     uint32_t c_card    = hex_color(ctx, 0x0D1526);
+    uint32_t c_tab_bg  = hex_color(ctx, 0x0A1120);
+    uint32_t c_tab_act = hex_color(ctx, 0x13233F);
     uint32_t c_border  = hex_color(ctx, 0x1E2D45);
+    uint32_t c_sep     = hex_color(ctx, 0x475569);
     uint32_t c_track   = hex_color(ctx, 0x1A253A);
     uint32_t c_cyan    = hex_color(ctx, 0x38BDF8);
     uint32_t c_white   = hex_color(ctx, 0xF8FAFC);
     uint32_t c_muted   = hex_color(ctx, 0x94A3B8);
     uint32_t c_green   = hex_color(ctx, 0x22C55E);
     uint32_t c_amber   = hex_color(ctx, 0xF59E0B);
+    uint32_t c_red     = hex_color(ctx, 0xF87171);
     uint32_t c_console = hex_color(ctx, 0xCBD5E1);
 
-    /* Clear full framebuffer (keeps top/bottom safe-area margins pure dark OLED) */
     fill_rect_raw(ctx, buf, pitch_px, 0, 0, (int)ctx->width, (int)ctx->height, c_bg);
 
     int scale       = (ctx->width >= 900) ? 2 : 1;
@@ -1018,18 +1318,22 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
     int log_scale   = (ctx->width >= 1000) ? 2 : 1;
     int lh          = 16 * scale + 10;
     int margin      = (ctx->width >= 900) ? (int)((ctx->width * 45) / 1000) : 16;
-    int top_inset   = (ctx->height >= 2000) ? (int)((ctx->height * 75) / 1000) : 28;
-    int bot_inset   = (ctx->height >= 2000) ? (int)((ctx->height * 60) / 1000) : 24;
+    int top_inset   = (ctx->height >= 2000) ? (int)((ctx->height * 75) / 1000) : 24;
+    int bot_inset   = (ctx->height >= 2000) ? (int)((ctx->height * 60) / 1000) : 20;
+    int tab_bar_h   = (scale >= 2) ? 92 : 48;
     int gap         = (ctx->height >= 2000) ? 20 : 12;
     int pad_x       = (ctx->width >= 900) ? 24 : 14;
     int cw          = (int)ctx->width - margin * 2;
     int max_cols    = (cw - pad_x * 2) / (8 * scale);
 
+    int tab_bar_y = (int)ctx->height - bot_inset - tab_bar_h;
     ctx->clip_top = top_inset;
-    ctx->clip_bot = (int)ctx->height - bot_inset;
+    ctx->clip_bot = tab_bar_y - 12;
     int view_h    = ctx->clip_bot - ctx->clip_top;
 
-    /* Pre-calculate virtual content height so scroll bounds are always exact */
+    ctx->sticky_visible = false;
+    ctx->log_filter_visible = false;
+
     int hdr_h  = 22 + 16 * title_scale + 14 + lh * 2 + 16;
     int s1_h   = 16 + lh * 7 + 14;
     int s2_h   = 16 + lh * 5 + 14;
@@ -1038,9 +1342,26 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
     int s3_h   = 16 + lh * 3 + (bar_h + 14) * 2 + 12;
     int s4_h   = 16 + lh * 3 + 14;
     int log_lh = 16 * log_scale + 6;
-    int log_n  = t->klog_count > 0 ? t->klog_count : 1;
-    int s5_h   = 16 + lh + 10 + log_n * log_lh + 18;
-    int total_h = hdr_h + gap + s1_h + gap + s2_h + gap + s3_h + gap + s4_h + gap + s5_h;
+
+    /* Count visible log lines according to active filter */
+    int shown_logs = 0;
+    for (int i = 0; i < t->klog_count; i++) {
+        if (ctx->active_tab == TAB_LOGS && ctx->log_errors_only && !t->klog_is_err[i]) continue;
+        shown_logs++;
+    }
+    int log_n = shown_logs > 0 ? shown_logs : 1;
+    int s5_h  = 16 + lh + 10 + log_n * log_lh + 18;
+
+    int total_h = 0;
+    if (ctx->active_tab == TAB_STATUS) {
+        total_h = hdr_h + gap + s1_h + gap + s2_h + gap + s3_h + gap + s4_h + gap + s5_h;
+    } else if (ctx->active_tab == TAB_LOGS) {
+        total_h = hdr_h + gap + s5_h;
+    } else if (ctx->active_tab == TAB_NET) {
+        total_h = hdr_h + gap + s2_h + gap + s4_h;
+    } else {
+        total_h = hdr_h + gap + s3_h + gap + (16 + lh * 4 + 14);
+    }
 
     ctx->max_scroll_y = (total_h > view_h) ? (total_h - view_h) : 0;
     clamp_scroll(ctx);
@@ -1048,16 +1369,19 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
     bool overlay_ok = (strcmp(t->boot_mode, "DISK_OVERLAY") == 0);
     bool health_ok  = (strcmp(t->health, "SPIRAL_DEBIAN_OK") == 0);
     bool wifi_ok    = (strncmp(t->wifi_st, "WIFI_CONNECTED", 14) == 0);
+    const char *badge = (overlay_ok && health_ok) ? "[READY]" : "[BOOT ]";
+    int badge_w = 7 * 8 * scale;
+    const char *be_name = (ctx->backend == BACKEND_DRM)
+                              ? "DRM"
+                              : ((ctx->backend == BACKEND_FBDEV) ? "FBDEV" : "HEADLESS");
 
     int vy = top_inset - ctx->scroll_y;
     char line[256];
 
-    /* Card 0: Header */
+    /* Shared Hero Header Card */
     draw_card(ctx, buf, pitch_px, margin, vy, cw, hdr_h, c_card, c_border, c_cyan, true);
     int y = vy + 22;
     draw_text(ctx, buf, pitch_px, margin + pad_x, y, title_scale, 24, "SPIRALGALAXY", c_cyan);
-    const char *badge = (overlay_ok && health_ok) ? "[READY]" : "[BOOT ]";
-    int badge_w = 7 * 8 * scale;
     draw_text(ctx, buf, pitch_px, margin + cw - pad_x - badge_w, y + 6, scale, 8,
               badge, (overlay_ok && health_ok) ? c_green : c_amber);
     y += 16 * title_scale + 14;
@@ -1065,113 +1389,175 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
              t->model, t->dt_model[0] ? t->dt_model : t->uts.machine);
     draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
     y += lh;
-    snprintf(line, sizeof(line), "KERNEL %s | UP %02ld:%02ld:%02ld | %ux%u@%uHz",
+    snprintf(line, sizeof(line), "KERNEL %s | UP %02ld:%02ld:%02ld | %s %ux%u",
              t->uts.release, t->up_s / 3600, (t->up_s % 3600) / 60, t->up_s % 60,
-             ctx->width, ctx->height, ctx->vrefresh);
+             be_name, ctx->width, ctx->height);
     draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
     vy += hdr_h + gap;
 
-    /* Card 1: Boot & Storage Integrity */
-    draw_card(ctx, buf, pitch_px, margin, vy, cw, s1_h, c_card, c_border,
-              overlay_ok ? c_green : c_amber, false);
-    y = vy + 16;
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "BOOT & STORAGE INTEGRITY", c_cyan);
-    y += lh;
-    snprintf(line, sizeof(line), "MODE    : %s  (BOOT_COUNT=%s)", t->boot_mode, t->boot_cnt);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, overlay_ok ? c_green : c_amber);
-    y += lh;
-    snprintf(line, sizeof(line), "HEALTH  : %s  (UID 10001)", t->health);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, health_ok ? c_green : c_amber);
-    y += lh;
-    snprintf(line, sizeof(line), "STATE   : %s", t->autostart);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
-    y += lh;
-    snprintf(line, sizeof(line), "BOOT_ID : %s", t->boot_id);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
-    y += lh;
-    snprintf(line, sizeof(line), "FIXTURE : %.32s...", t->fixture);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
-    y += lh;
-    snprintf(line, sizeof(line), "STORAGE : %s guarded-sd (768M RO + 256M RW)",
-             t->part_dev[0] ? t->part_dev : "/dev/sda35");
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
-    vy += s1_h + gap;
-
-    /* Card 2: Network & SSH */
-    draw_card(ctx, buf, pitch_px, margin, vy, cw, s2_h, c_card, c_border,
-              wifi_ok ? c_green : c_amber, false);
-    y = vy + 16;
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "NETWORK & SSH (KEY-ONLY)", c_cyan);
-    y += lh;
-    snprintf(line, sizeof(line), "WIFI    : %s", t->wifi_st);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, wifi_ok ? c_green : c_amber);
-    y += lh;
-    snprintf(line, sizeof(line), "SSH LAN : [%s]:%s (%s)", t->wifi_ip, t->ssh_port, t->wlan_op);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
-    y += lh;
-    snprintf(line, sizeof(line), "PACKETS : RX %s (%s err) | TX %s (%s err)",
-             t->rx_pkts, t->rx_err, t->tx_pkts, t->tx_err);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
-    y += lh;
-    snprintf(line, sizeof(line), "SSH USB : [%s]:%s | %.24s", t->usb_ip, t->ssh_port, t->usb_st);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
-    vy += s2_h + gap;
-
-    /* Card 3: Power & Memory */
-    draw_card(ctx, buf, pitch_px, margin, vy, cw, s3_h, c_card, c_border, c_cyan, false);
-    y = vy + 16;
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "POWER & MEMORY", c_cyan);
-    y += lh;
-    snprintf(line, sizeof(line), "BATTERY : %d%%  %s  %ld.%03ldV  %ld.%ldC",
-             t->bat_pct, t->bat_st, t->mv / 1000, t->mv % 1000, t->t10 / 10, labs(t->t10 % 10));
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
-    y += lh - 4;
-    draw_bar(ctx, buf, pitch_px, margin + pad_x, y, bar_w, bar_h, t->bat_pct, c_track,
-             (t->bat_pct >= 20) ? c_green : c_amber);
-    y += bar_h + 16;
-    snprintf(line, sizeof(line), "MEMORY  : %ld / %ld MiB used (%d%%)",
-             t->mem_used_mb, t->mem_tot_mb, t->mem_pct);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
-    y += lh - 4;
-    draw_bar(ctx, buf, pitch_px, margin + pad_x, y, bar_w, bar_h, t->mem_pct, c_track, c_cyan);
-    vy += s3_h + gap;
-
-    /* Card 4: Input & Hardware */
-    draw_card(ctx, buf, pitch_px, margin, vy, cw, s4_h, c_card, c_border,
-              ctx->has_touch ? c_green : c_amber, false);
-    y = vy + 16;
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "INPUT & HARDWARE", c_cyan);
-    y += lh;
-    if (ctx->has_touch) {
-        snprintf(line, sizeof(line), "TOUCH   : READY (%s) - swipe to scroll", ctx->touch_name);
-    } else {
-        snprintf(line, sizeof(line), "TOUCH   : WAITING (volume keys scroll)");
-    }
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line,
-              ctx->has_touch ? c_green : c_amber);
-    y += lh;
-    snprintf(line, sizeof(line), "MODULES : %d loaded | SCROLL %d/%d px",
-             t->loaded_mods, ctx->scroll_y, ctx->max_scroll_y);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
-    vy += s4_h + gap;
-
-    /* Card 5: Scrollable Kernel Log */
-    draw_card(ctx, buf, pitch_px, margin, vy, cw, s5_h, c_card, c_border, c_border, true);
-    y = vy + 16;
-    snprintf(line, sizeof(line), "CONSOLE & KERNEL LOG (%d lines - swipe)", t->klog_count);
-    draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_cyan);
-    y += lh;
-    fill_rect(ctx, buf, pitch_px, margin + pad_x, y - 4, cw - pad_x * 2, 2, c_border);
-    y += 6;
-
-    int log_cols = (cw - pad_x * 2) / (8 * log_scale);
-    for (int i = 0; i < t->klog_count; i++) {
-        draw_text(ctx, buf, pitch_px, margin + pad_x, y, log_scale, log_cols,
-                  t->klog_lines[i], c_console);
-        y += log_lh;
+    if (ctx->active_tab == TAB_STATUS) {
+        /* Card 1: Boot & Storage Integrity */
+        draw_card(ctx, buf, pitch_px, margin, vy, cw, s1_h, c_card, c_border,
+                  overlay_ok ? c_green : c_amber, false);
+        y = vy + 16;
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "BOOT & STORAGE INTEGRITY", c_cyan);
+        y += lh;
+        snprintf(line, sizeof(line), "MODE    : %s  (BOOT_COUNT=%s)", t->boot_mode, t->boot_cnt);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, overlay_ok ? c_green : c_amber);
+        y += lh;
+        snprintf(line, sizeof(line), "HEALTH  : %s  (UID 10001)", t->health);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, health_ok ? c_green : c_amber);
+        y += lh;
+        snprintf(line, sizeof(line), "STATE   : %s", t->autostart);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
+        y += lh;
+        snprintf(line, sizeof(line), "BOOT_ID : %s", t->boot_id);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
+        y += lh;
+        snprintf(line, sizeof(line), "FIXTURE : %.32s...", t->fixture);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
+        y += lh;
+        snprintf(line, sizeof(line), "STORAGE : %s guarded-sd (768M RO + 256M RW)",
+                 t->part_dev[0] ? t->part_dev : "/dev/sda35");
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
+        vy += s1_h + gap;
     }
 
-    /* Draw right-edge scrollbar & sticky compact summary header when scrolled down */
+    if (ctx->active_tab == TAB_STATUS || ctx->active_tab == TAB_NET) {
+        /* Card 2: Network & SSH */
+        draw_card(ctx, buf, pitch_px, margin, vy, cw, s2_h, c_card, c_border,
+                  wifi_ok ? c_green : c_amber, false);
+        y = vy + 16;
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "NETWORK & SSH (KEY-ONLY)", c_cyan);
+        y += lh;
+        snprintf(line, sizeof(line), "WIFI    : %s", t->wifi_st);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, wifi_ok ? c_green : c_amber);
+        y += lh;
+        snprintf(line, sizeof(line), "SSH LAN : [%s]:%s (%s)", t->wifi_ip, t->ssh_port, t->wlan_op);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
+        y += lh;
+        snprintf(line, sizeof(line), "PACKETS : RX %s (%s err) | TX %s (%s err)",
+                 t->rx_pkts, t->rx_err, t->tx_pkts, t->tx_err);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
+        y += lh;
+        snprintf(line, sizeof(line), "SSH USB : [%s]:%s | %.24s", t->usb_ip, t->ssh_port, t->usb_st);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
+        vy += s2_h + gap;
+    }
+
+    if (ctx->active_tab == TAB_STATUS || ctx->active_tab == TAB_POWER) {
+        /* Card 3: Power & Memory */
+        draw_card(ctx, buf, pitch_px, margin, vy, cw, s3_h, c_card, c_border, c_cyan, false);
+        y = vy + 16;
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "POWER & MEMORY", c_cyan);
+        y += lh;
+        snprintf(line, sizeof(line), "BATTERY : %d%%  %s  %ld.%03ldV  %ld.%ldC",
+                 t->bat_pct, t->bat_st, t->mv / 1000, t->mv % 1000, t->t10 / 10, labs(t->t10 % 10));
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
+        y += lh - 4;
+        draw_bar(ctx, buf, pitch_px, margin + pad_x, y, bar_w, bar_h, t->bat_pct, c_track,
+                 (t->bat_pct >= 20) ? c_green : c_amber);
+        y += bar_h + 16;
+        snprintf(line, sizeof(line), "MEMORY  : %ld / %ld MiB used (%d%%)",
+                 t->mem_used_mb, t->mem_tot_mb, t->mem_pct);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
+        y += lh - 4;
+        draw_bar(ctx, buf, pitch_px, margin + pad_x, y, bar_w, bar_h, t->mem_pct, c_track, c_cyan);
+        vy += s3_h + gap;
+    }
+
+    if (ctx->active_tab == TAB_POWER) {
+        /* Card: 24/7 Longevity & OLED Burn-In Protection */
+        int p2_h = 16 + lh * 4 + 14;
+        draw_card(ctx, buf, pitch_px, margin, vy, cw, p2_h, c_card, c_border, c_green, false);
+        y = vy + 16;
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "24/7 POWER & OLED GUARD", c_cyan);
+        y += lh;
+        snprintf(line, sizeof(line), "GUARD   : %s", t->bat_guard);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
+        y += lh;
+        if (ctx->idle_sleep_ms > 0) {
+            snprintf(line, sizeof(line), "SLEEP   : AUTO OLED OFF AFTER %lus (touch/power wakes)",
+                     (unsigned long)(ctx->idle_sleep_ms / 1000u));
+        } else {
+            snprintf(line, sizeof(line), "SLEEP   : ALWAYS ON (power key toggles OLED)");
+        }
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
+        y += lh;
+        snprintf(line, sizeof(line), "BACKEND : %s  %ux%u@%uHz", be_name, ctx->width, ctx->height, ctx->vrefresh);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
+        vy += p2_h + gap;
+    }
+
+    if (ctx->active_tab == TAB_STATUS || ctx->active_tab == TAB_NET) {
+        /* Card 4: Input & Hardware */
+        draw_card(ctx, buf, pitch_px, margin, vy, cw, s4_h, c_card, c_border,
+                  ctx->has_touch ? c_green : c_amber, false);
+        y = vy + 16;
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, "INPUT & HARDWARE", c_cyan);
+        y += lh;
+        if (ctx->has_touch) {
+            snprintf(line, sizeof(line), "TOUCH   : READY (%s) - swipe/tap", ctx->touch_name);
+        } else {
+            snprintf(line, sizeof(line), "TOUCH   : WAITING (volume keys scroll)");
+        }
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line,
+                  ctx->has_touch ? c_green : c_amber);
+        y += lh;
+        snprintf(line, sizeof(line), "MODULES : %d loaded | SCROLL %d/%d px",
+                 t->loaded_mods, ctx->scroll_y, ctx->max_scroll_y);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_muted);
+        vy += s4_h + gap;
+    }
+
+    if (ctx->active_tab == TAB_STATUS || ctx->active_tab == TAB_LOGS) {
+        /* Card 5: Scrollable Kernel Log */
+        draw_card(ctx, buf, pitch_px, margin, vy, cw, s5_h, c_card, c_border, c_border, true);
+        y = vy + 16;
+        snprintf(line, sizeof(line), "CONSOLE & KERNEL LOG (%d lines)", shown_logs);
+        draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols - 12, line, c_cyan);
+
+        if (ctx->active_tab == TAB_LOGS) {
+            const char *flbl = ctx->log_errors_only ? "[ERR ONLY]" : "[ALL LOGS]";
+            int flen = (int)strlen(flbl);
+            int fw = flen * 8 * scale + 20;
+            int fh = 16 * scale + 12;
+            int fx = margin + cw - pad_x - fw;
+            int fy = y - 6;
+            fill_rect(ctx, buf, pitch_px, fx, fy, fw, fh,
+                      ctx->log_errors_only ? hex_color(ctx, 0x3B1822) : c_tab_act);
+            draw_text(ctx, buf, pitch_px, fx + 10, y, scale, flen, flbl,
+                      ctx->log_errors_only ? c_red : c_cyan);
+            if (fy + fh > ctx->clip_top && fy < ctx->clip_bot) {
+                ctx->log_filter_rect.x = fx;
+                ctx->log_filter_rect.y = fy;
+                ctx->log_filter_rect.w = fw;
+                ctx->log_filter_rect.h = fh;
+                ctx->log_filter_visible = true;
+            }
+        }
+
+        y += lh;
+        fill_rect(ctx, buf, pitch_px, margin + pad_x, y - 4, cw - pad_x * 2, 2, c_border);
+        y += 6;
+
+        int log_cols = (cw - pad_x * 2) / (8 * log_scale);
+        int drawn = 0;
+        for (int i = 0; i < t->klog_count; i++) {
+            if (ctx->active_tab == TAB_LOGS && ctx->log_errors_only && !t->klog_is_err[i]) continue;
+            uint32_t col = t->klog_is_err[i] ? c_amber : c_console;
+            draw_text(ctx, buf, pitch_px, margin + pad_x, y, log_scale, log_cols,
+                      t->klog_lines[i], col);
+            y += log_lh;
+            drawn++;
+        }
+        if (drawn == 0) {
+            draw_text(ctx, buf, pitch_px, margin + pad_x, y, log_scale, log_cols,
+                      "(no matching kernel log lines)", c_muted);
+        }
+    }
+
+    /* Sticky Compact Summary Header when scrolled down (tap to jump to top) */
     int sticky_vis = 0;
     if (ctx->scroll_y > 40) {
         int slh = 16 * scale + 6;
@@ -1180,24 +1566,18 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
         if (sticky_vis > sticky_h) sticky_vis = sticky_h;
 
         int bar_y = top_inset - sticky_h + sticky_vis;
-        /* Clip sticky header cleanly inside safe top area */
         ctx->clip_top = top_inset;
         ctx->clip_bot = top_inset + sticky_vis + 8;
 
-        /* Drop-shadow separator directly under sticky header */
         fill_rect(ctx, buf, pitch_px, margin, bar_y + sticky_h, cw, 8, c_bg);
-
-        /* Elevated sticky header card */
         fill_rect(ctx, buf, pitch_px, margin, bar_y, cw, sticky_h, hex_color(ctx, 0x0B1528));
         fill_rect(ctx, buf, pitch_px, margin, bar_y, cw, 4, c_cyan);
         fill_rect(ctx, buf, pitch_px, margin, bar_y, 2, sticky_h, c_border);
         fill_rect(ctx, buf, pitch_px, margin + cw - 2, bar_y, 2, sticky_h, c_border);
 
-        /* Bottom scroll progress bar embedded along sticky header lower edge */
         int prog_pct = (ctx->max_scroll_y > 0) ? (int)(((int64_t)ctx->scroll_y * 100) / ctx->max_scroll_y) : 0;
         draw_bar(ctx, buf, pitch_px, margin, bar_y + sticky_h - 4, cw, 4, prog_pct, c_track, c_cyan);
 
-        /* Row 1: Brand + Device Model (left) | Uptime + Ready Badge (right) */
         int sy1 = bar_y + 12;
         int adv = 8 * scale;
         draw_text(ctx, buf, pitch_px, margin + pad_x, sy1, scale, 14, "SPIRALGALAXY", c_cyan);
@@ -1213,19 +1593,17 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
                   (overlay_ok && health_ok) ? c_green : c_amber);
         draw_text(ctx, buf, pitch_px, right_x - up_w, sy1, scale, 16, up_txt, c_muted);
 
-        /* Row 2: Color-coded live status summary */
         int sy2 = sy1 + slh;
         int sx = margin + pad_x;
         int sx_max = margin + cw - pad_x;
         const char *st_mode = overlay_ok ? "OVERLAY" : "BOOTING";
         const char *st_wifi = wifi_ok ? "WIFI UP" : "WIFI --";
-        char seg_bat[32], seg_ram[24], seg_pct[16];
+        char seg_bat[32], seg_ram[24], seg_pct[24];
         snprintf(seg_bat, sizeof(seg_bat), "BAT %d%% %ld.%ldC",
                  t->bat_pct, t->t10 / 10, labs(t->t10 % 10));
         snprintf(seg_ram, sizeof(seg_ram), "RAM %d%%", t->mem_pct);
-        snprintf(seg_pct, sizeof(seg_pct), "%d%%", prog_pct);
+        snprintf(seg_pct, sizeof(seg_pct), "%d%% ^TOP", prog_pct);
 
-        uint32_t c_sep = hex_color(ctx, 0x475569);
         struct { const char *txt; uint32_t col; } segs[] = {
             { st_mode, overlay_ok ? c_green : c_amber },
             { " | ", c_sep },
@@ -1244,12 +1622,17 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
             sx += slen * adv;
         }
 
-        /* Restore viewport clip for scrollbar */
+        ctx->sticky_rect.x = margin;
+        ctx->sticky_rect.y = top_inset;
+        ctx->sticky_rect.w = cw;
+        ctx->sticky_rect.h = sticky_vis;
+        ctx->sticky_visible = true;
+
         ctx->clip_top = top_inset;
-        ctx->clip_bot = (int)ctx->height - bot_inset;
+        ctx->clip_bot = tab_bar_y - 12;
     }
 
-    /* Right-edge scrollbar indicator inside safe viewport (below sticky header if visible) */
+    /* Right-edge scrollbar indicator inside safe viewport */
     if (ctx->max_scroll_y > 0) {
         int sb_w = (ctx->width >= 900) ? 8 : 4;
         int sb_x = (int)ctx->width - (margin / 2) - (sb_w / 2);
@@ -1267,24 +1650,175 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
         }
     }
 
+    /* Pinned Bottom Navigation Tab Bar inside bottom safe inset */
+    ctx->clip_top = tab_bar_y;
+    ctx->clip_bot = tab_bar_y + tab_bar_h;
+    fill_rect(ctx, buf, pitch_px, margin, tab_bar_y, cw, tab_bar_h, c_tab_bg);
+    fill_rect(ctx, buf, pitch_px, margin, tab_bar_y, cw, 2, c_border);
+    fill_rect(ctx, buf, pitch_px, margin, tab_bar_y + tab_bar_h - 2, cw, 2, c_border);
+    fill_rect(ctx, buf, pitch_px, margin, tab_bar_y, 2, tab_bar_h, c_border);
+    fill_rect(ctx, buf, pitch_px, margin + cw - 2, tab_bar_y, 2, tab_bar_h, c_border);
+
+    const char *tab_names[TAB_COUNT] = { "STATUS", "LOGS", "NET", "POWER" };
+    int tab_w = cw / TAB_COUNT;
+    for (int ti = 0; ti < TAB_COUNT; ti++) {
+        int tx = margin + ti * tab_w;
+        int tw = (ti == TAB_COUNT - 1) ? (margin + cw - tx) : tab_w;
+        bool act = (ctx->active_tab == (enum ui_tab)ti);
+        ctx->tab_rects[ti].x = tx;
+        ctx->tab_rects[ti].y = tab_bar_y;
+        ctx->tab_rects[ti].w = tw;
+        ctx->tab_rects[ti].h = tab_bar_h;
+        if (act) {
+            fill_rect(ctx, buf, pitch_px, tx + 2, tab_bar_y + 2, tw - 4, tab_bar_h - 4, c_tab_act);
+            fill_rect(ctx, buf, pitch_px, tx + 2, tab_bar_y + 2, tw - 4, 5, c_cyan);
+        }
+        if (ti > 0) {
+            fill_rect(ctx, buf, pitch_px, tx, tab_bar_y + 12, 2, tab_bar_h - 24, c_border);
+        }
+        int llen = (int)strlen(tab_names[ti]);
+        int text_w = llen * 8 * scale;
+        int text_h = 16 * scale;
+        int text_x = tx + (tw - text_w) / 2;
+        int text_y = tab_bar_y + (tab_bar_h - text_h) / 2 + 2;
+        draw_text(ctx, buf, pitch_px, text_x, text_y, scale, llen, tab_names[ti],
+                  act ? c_cyan : c_muted);
+    }
+
     drm_present(ctx);
 }
 
-int main(void) {
+static int run_self_test(void) {
+    struct spiral_drm ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.backend = BACKEND_HEADLESS;
+    ctx.fd = -1;
+    ctx.width = 1080;
+    ctx.height = 2424;
+    ctx.vrefresh = 60;
+    ctx.has_touch = true;
+    snprintf(ctx.touch_name, sizeof(ctx.touch_name), "virtual_ts");
+    ctx.idle_sleep_ms = 60000;
+    if (!alloc_shadow_buffers(&ctx, ctx.width * 4u)) return 1;
+
+    struct sys_telemetry *telem = (struct sys_telemetry *)calloc(1, sizeof(*telem));
+    if (!telem) return 1;
+    snprintf(telem->model, sizeof(telem->model), "PIXEL-10");
+    snprintf(telem->dt_model, sizeof(telem->dt_model), "HEADLESS SELF-TEST");
+    snprintf(telem->uts.release, sizeof(telem->uts.release), "6.12.81-spiral-test");
+    snprintf(telem->boot_mode, sizeof(telem->boot_mode), "DISK_OVERLAY");
+    snprintf(telem->boot_cnt, sizeof(telem->boot_cnt), "5");
+    snprintf(telem->health, sizeof(telem->health), "SPIRAL_DEBIAN_OK");
+    snprintf(telem->wifi_st, sizeof(telem->wifi_st), "WIFI_CONNECTED");
+    snprintf(telem->bat_guard, sizeof(telem->bat_guard), "BATTERY_GUARD cap=55%% window=45-60%%");
+    telem->bat_pct = 55;
+    telem->mv = 4120;
+    telem->t10 = 315;
+    telem->mem_used_mb = 512;
+    telem->mem_tot_mb = 11239;
+    telem->mem_pct = 5;
+    telem->klog_count = 80;
+    for (int i = 0; i < telem->klog_count; i++) {
+        snprintf(telem->klog_lines[i], sizeof(telem->klog_lines[i]),
+                 "[%4.1fs] spiral-selftest %s line %d",
+                 (double)i * 0.2, (i % 10 == 0) ? "error sample" : "info sample", i);
+        telem->klog_is_err[i] = (i % 10 == 0);
+    }
+
+    /* 1. Render STATUS top + scrolled sticky header + tap sticky header to return top */
+    render_frame(&ctx, telem);
+    if (ctx.max_scroll_y <= 0) {
+        fprintf(stderr, "SELF_TEST_FAIL: expected scrollable STATUS content\n");
+        return 1;
+    }
+    ctx.scroll_y = 300;
+    render_frame(&ctx, telem);
+    if (!ctx.sticky_visible) {
+        fprintf(stderr, "SELF_TEST_FAIL: expected sticky header visible at scroll_y=300\n");
+        return 1;
+    }
+    if (!handle_tap(&ctx, ctx.sticky_rect.x + 20, ctx.sticky_rect.y + 20) || ctx.scroll_y != 0) {
+        fprintf(stderr, "SELF_TEST_FAIL: sticky header tap did not jump to top\n");
+        return 1;
+    }
+
+    /* 2. Tap LOGS tab and toggle error-only filter */
+    if (!handle_tap(&ctx, ctx.tab_rects[TAB_LOGS].x + 20, ctx.tab_rects[TAB_LOGS].y + 20) ||
+        ctx.active_tab != TAB_LOGS) {
+        fprintf(stderr, "SELF_TEST_FAIL: LOGS tab tap failed\n");
+        return 1;
+    }
+    render_frame(&ctx, telem);
+    if (!ctx.log_filter_visible) {
+        fprintf(stderr, "SELF_TEST_FAIL: log filter button not visible on LOGS tab\n");
+        return 1;
+    }
+    if (!handle_tap(&ctx, ctx.log_filter_rect.x + 10, ctx.log_filter_rect.y + 10) ||
+        !ctx.log_errors_only) {
+        fprintf(stderr, "SELF_TEST_FAIL: log filter toggle failed\n");
+        return 1;
+    }
+    render_frame(&ctx, telem);
+
+    /* 3. Render NET & POWER tabs */
+    ctx.active_tab = TAB_NET;
+    render_frame(&ctx, telem);
+    ctx.active_tab = TAB_POWER;
+    render_frame(&ctx, telem);
+
+    /* 4. Verify OLED sleep emits an all-black pixel buffer */
+    ctx.screen_sleeping = true;
+    render_frame(&ctx, telem);
+    uint32_t black = hex_color(&ctx, 0x000000);
+    for (size_t i = 0; i < (size_t)ctx.width * (size_t)ctx.height; i += 97) {
+        if (ctx.shadow[i] != black) {
+            fprintf(stderr, "SELF_TEST_FAIL: non-black pixel during OLED sleep\n");
+            return 1;
+        }
+    }
+
+    free(telem);
+    free(ctx.shadow);
+    free(ctx.prev_frame);
+    printf("SPIRAL_DRM_UI_SELF_TEST_OK 1080x2424 tabs=4 sticky=1 filter=1 oled_sleep=1\n");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    uint64_t idle_sleep_sec = DEFAULT_IDLE_SLEEP_SEC;
+    const char *env_idle = getenv("SPIRAL_UI_IDLE_SLEEP_SEC");
+    if (env_idle && env_idle[0]) {
+        long v = strtol(env_idle, NULL, 10);
+        if (v >= 0) idle_sleep_sec = (uint64_t)v;
+    }
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--self-test") == 0) {
+            return run_self_test();
+        } else if (strcmp(argv[i], "--idle-sleep-sec") == 0 && i + 1 < argc) {
+            long v = strtol(argv[++i], NULL, 10);
+            if (v >= 0) idle_sleep_sec = (uint64_t)v;
+        }
+    }
+
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
 
     g_log = fopen("/run/spiral-diag/drm-ui.log", "w");
     if (g_log) chmod("/run/spiral-diag/drm-ui.log", 0644);
-    log_msg("SPIRAL_DRM_UI_START pid=%d", (int)getpid());
+    log_msg("SPIRAL_DRM_UI_START pid=%d idle_sleep_sec=%lu",
+            (int)getpid(), (unsigned long)idle_sleep_sec);
 
     struct spiral_drm ctx;
-    if (!drm_init(&ctx)) {
-        log_msg("SPIRAL_DRM_UI_EXIT_NO_DRM");
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.idle_sleep_ms = idle_sleep_sec * 1000u;
+    ctx.last_activity_ms = monotonic_ms();
+
+    if (!display_init(&ctx)) {
+        log_msg("SPIRAL_DRM_UI_EXIT_NO_DISPLAY");
         if (g_log) fclose(g_log);
         return 1;
     }
-    ensure_backlight();
+    set_backlight_level(&ctx, true);
     scan_input_devices(&ctx);
 
     struct sys_telemetry *telem = (struct sys_telemetry *)calloc(1, sizeof(*telem));
@@ -1305,21 +1839,30 @@ int main(void) {
     while (!g_stop) {
         uint64_t now = monotonic_ms();
 
-        /* Periodically re-scan input devices if touchscreen hasn't probed yet */
-        if (!ctx.has_touch && (now - ctx.last_input_scan_ms) >= 3000) {
-            scan_input_devices(&ctx);
-            if (ctx.has_touch) need_render = true;
+        /* OLED burn-in idle sleep check */
+        if (!ctx.screen_sleeping && ctx.idle_sleep_ms > 0 &&
+            (now - ctx.last_activity_ms) >= ctx.idle_sleep_ms) {
+            ctx.screen_sleeping = true;
+            ctx.velocity_y = 0;
+            ctx.dragging = false;
+            set_backlight_level(&ctx, false);
+            log_msg("OLED_IDLE_SLEEP after %lu ms", (unsigned long)(now - ctx.last_activity_ms));
+            need_render = true;
         }
 
-        /* Refresh /proc, /sys, and kernel log every 2 seconds (never mid-drag) */
-        if (!ctx.dragging && (last_telem_ms == 0 || (now - last_telem_ms) >= 2000)) {
+        if (!ctx.has_touch && (now - ctx.last_input_scan_ms) >= 3000) {
+            scan_input_devices(&ctx);
+            if (ctx.has_touch && !ctx.screen_sleeping) need_render = true;
+        }
+
+        if (!ctx.screen_sleeping && !ctx.dragging &&
+            (last_telem_ms == 0 || (now - last_telem_ms) >= 2000)) {
             refresh_telemetry(telem, kbuf);
             last_telem_ms = now;
             need_render = true;
         }
 
-        /* Apply smooth inertia coasting after finger lift */
-        if (!ctx.dragging && ctx.velocity_y != 0) {
+        if (!ctx.screen_sleeping && !ctx.dragging && ctx.velocity_y != 0) {
             int prev_y = ctx.scroll_y;
             ctx.scroll_y += ctx.velocity_y;
             clamp_scroll(&ctx);
@@ -1336,15 +1879,14 @@ int main(void) {
             need_render = false;
         }
 
-        /* Wait for touch/key input or next frame/telemetry tick */
         int timeout_ms = 2000;
-        if (ctx.dragging || ctx.velocity_y != 0) {
-            timeout_ms = 16; /* ~60 FPS while scrolling / coasting */
+        if (ctx.screen_sleeping) {
+            timeout_ms = 5000; /* Deep idle while OLED is off; wakes instantly on input */
+        } else if (ctx.dragging || ctx.velocity_y != 0) {
+            timeout_ms = 16;
         } else {
             uint64_t since_telem = monotonic_ms() - last_telem_ms;
-            if (since_telem < 2000) timeout_ms = (int)(2000 - since_telem);
-            else timeout_ms = 50;
-            /* Fade scrollbar back to muted cleanly after 1.2s */
+            timeout_ms = (since_telem < 2000) ? (int)(2000 - since_telem) : 50;
             uint64_t since_scroll = monotonic_ms() - ctx.last_scroll_ms;
             if (ctx.last_scroll_ms != 0 && since_scroll < 1250) {
                 int rem_sb = (int)(1250 - since_scroll);
@@ -1373,6 +1915,8 @@ int main(void) {
     }
 
     for (int i = 0; i < ctx.num_inputs; i++) close(ctx.inputs[i].fd);
+    if (ctx.fb_map) munmap(ctx.fb_map, ctx.fb_map_size);
+    if (ctx.fd >= 0) close(ctx.fd);
     free(telem);
     free(kbuf);
     free(ctx.shadow);
