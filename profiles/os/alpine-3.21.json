@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "alpine-3.21",
+  "name": "Alpine Linux 3.21 ARM64 (musl)",
+  "distro_id": "alpine",
+  "version_id": "3.21",
+  "codename": "v3.21",
+  "arch": "aarch64",
+  "libc": "musl",
+  "package_manager": "apk",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": false,
+  "bootstrap": {
+    "oci_image": "docker.io/library/alpine:3.21",
+    "native_method": "apk-minirootfs",
+    "mirror": "https://dl-cdn.alpinelinux.org/alpine/v3.21",
+    "packages": [
+      "apk-tools",
+      "busybox",
+      "ca-certificates",
+      "curl",
+      "e2fsprogs",
+      "e2fsprogs-extra",
+      "iproute2",
+      "nftables",
+      "openssh-server",
+      "wireguard-tools"
+    ]
+  }
+}

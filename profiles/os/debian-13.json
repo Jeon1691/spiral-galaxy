@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "debian-13",
+  "name": "Debian 13 (trixie) ARM64",
+  "distro_id": "debian",
+  "version_id": "13",
+  "codename": "trixie",
+  "arch": "arm64",
+  "libc": "glibc-multiarch",
+  "package_manager": "apt",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/library/debian:13-slim",
+    "native_method": "debootstrap",
+    "mirror": "https://deb.debian.org/debian",
+    "packages": [
+      "apt",
+      "ca-certificates",
+      "curl",
+      "e2fsprogs",
+      "iproute2",
+      "iputils-ping",
+      "nftables",
+      "openssh-server",
+      "procps",
+      "wireguard-tools"
+    ]
+  }
+}

@@ -123,6 +123,7 @@ struct sys_telemetry {
     char boot_id[64];
     char autostart[128];
     char health[64];
+    char os_label[64];
     char fixture[96];
     char wifi_st[128];
     char usb_st[128];
@@ -1394,6 +1395,7 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     snprintf(t->boot_id, sizeof(t->boot_id), "PENDING");
     snprintf(t->autostart, sizeof(t->autostart), "INITIALIZING");
     snprintf(t->health, sizeof(t->health), "PENDING");
+    snprintf(t->os_label, sizeof(t->os_label), "LINUX ARM64");
     snprintf(t->fixture, sizeof(t->fixture), "PENDING");
     snprintf(t->wifi_st, sizeof(t->wifi_st), "WAITING");
     snprintf(t->usb_st, sizeof(t->usb_st), "PENDING");
@@ -1407,6 +1409,7 @@ static void refresh_telemetry(struct sys_telemetry *t, char *kbuf) {
     read_first_line("/proc/sys/kernel/random/boot_id", t->boot_id, sizeof(t->boot_id));
     read_first_line("/run/spiral-diag/autostart", t->autostart, sizeof(t->autostart));
     read_first_line("/run/spiral-loopback-content/health.txt", t->health, sizeof(t->health));
+    read_first_line("/run/spiral-diag/os-label", t->os_label, sizeof(t->os_label));
     read_first_line("/run/spiral-diag/fixture-sha256", t->fixture, sizeof(t->fixture));
     read_first_line("/run/spiral-diag/wifi", t->wifi_st, sizeof(t->wifi_st));
     read_first_line("/run/spiral-usb.status", t->usb_st, sizeof(t->usb_st));
@@ -1611,7 +1614,8 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
     clamp_scroll(ctx);
 
     bool overlay_ok = (strcmp(t->boot_mode, "DISK_OVERLAY") == 0);
-    bool health_ok  = (strcmp(t->health, "SPIRAL_DEBIAN_OK") == 0);
+    bool health_ok  = (strcmp(t->health, "SPIRAL_DEBIAN_OK") == 0 ||
+                       strcmp(t->health, "SPIRAL_ROOTFS_OK") == 0);
     bool wifi_ok    = (strncmp(t->wifi_st, "WIFI_CONNECTED", 14) == 0);
     const char *badge = (overlay_ok && health_ok) ? "[READY]" : "[BOOT ]";
     int badge_w = 7 * 8 * scale;
@@ -1629,7 +1633,8 @@ static void render_frame(struct spiral_drm *ctx, const struct sys_telemetry *t) 
     draw_text(ctx, buf, pitch_px, margin + cw - pad_x - badge_w, y + 6, scale, 8,
               badge, (overlay_ok && health_ok) ? c_green : c_amber);
     y += 16 * title_scale + 14;
-    snprintf(line, sizeof(line), "DEBIAN 12 ARM64 // %s (%s)",
+    snprintf(line, sizeof(line), "%s // %s (%s)",
+             t->os_label[0] ? t->os_label : "LINUX ARM64",
              t->model, t->dt_model[0] ? t->dt_model : t->uts.machine);
     draw_text(ctx, buf, pitch_px, margin + pad_x, y, scale, max_cols, line, c_white);
     y += lh;

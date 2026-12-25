@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "arch-arm64",
+  "name": "Arch Linux ARM (aarch64)",
+  "distro_id": "arch",
+  "version_id": "rolling",
+  "codename": "rolling",
+  "arch": "aarch64",
+  "libc": "glibc",
+  "package_manager": "pacman",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/lopsided/archlinux:latest",
+    "native_method": "tarball",
+    "mirror": "http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz",
+    "packages": [
+      "ca-certificates",
+      "curl",
+      "e2fsprogs",
+      "iproute2",
+      "nftables",
+      "openssh",
+      "wireguard-tools"
+    ]
+  }
+}

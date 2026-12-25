@@ -1,7 +1,9 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 set -eu
 export PATH=/usr/sbin:/usr/bin:/bin
 umask 077
+[ -r /usr/lib/spiral/rootfs-helpers.sh ] && . /usr/lib/spiral/rootfs-helpers.sh
 private=/run/spiral-private
 [ "$#" -eq 1 ] && [ -b "$1" ] && [ ! -L "$1" ] || exit 75
 [ -d "$private" ] && [ ! -e "$private/verified-disk-profile" ] || exit 76
@@ -24,24 +26,36 @@ busybox mkdir "$root" || exit 78
 mount -t ext4 -o ro,noload,nosuid,nodev "$1" "$root" || exit 79
 mounted=1
 /usr/bin/spiral-validate-disk-profile "$root" || exit 80
-busybox chroot "$root" /usr/bin/apt --version >/dev/null || exit 81
-audit=$(busybox chroot "$root" /usr/bin/dpkg --audit) || exit 82
-[ -z "$audit" ] || exit 82
+if command -v spiral_check_pkg_db >/dev/null 2>&1; then
+    spiral_check_pkg_db "$root" >/dev/null || exit $?
+else
+    busybox chroot "$root" /usr/bin/apt --version >/dev/null || exit 81
+    audit=$(busybox chroot "$root" /usr/bin/dpkg --audit) || exit 82
+    [ -z "$audit" ] || exit 82
+fi
 busybox ip link set lo up || exit 83
-busybox chroot "$root" /usr/lib/spiral/busybox httpd -f -p 127.0.0.1:8080 -u 10001:10001 -h /usr/share/spiral/health >/dev/null 2>&1 &
+if [ -x "$root/usr/lib/spiral/busybox" ] && [ -d "$root/usr/share/spiral/health" ]; then
+    busybox chroot "$root" /usr/lib/spiral/busybox httpd -f -p 127.0.0.1:8080 -u 10001:10001 -h /usr/share/spiral/health >/dev/null 2>&1 &
+elif [ -d "$root/usr/share/spiral/health" ]; then
+    busybox httpd -f -p 127.0.0.1:8080 -u 10001:10001 -h "$root/usr/share/spiral/health" >/dev/null 2>&1 &
+else
+    exit 84
+fi
 pid=$!
 body=
 for i in 1 2 3 4; do
     [ -r "/proc/$pid/status" ] || exit 84
-    if body=$(busybox chroot "$root" /usr/bin/curl --noproxy '*' -fsS --connect-timeout 2 --max-time 3 http://127.0.0.1:8080/health.txt 2>/dev/null); then break; fi
+    if command -v spiral_http_get >/dev/null 2>&1; then
+        if body=$(spiral_http_get "$root" http://127.0.0.1:8080/health.txt 2>/dev/null) && spiral_health_token_ok "$body"; then break; fi
+    else
+        if body=$(busybox chroot "$root" /usr/bin/curl --noproxy '*' -fsS --connect-timeout 2 --max-time 3 http://127.0.0.1:8080/health.txt 2>/dev/null) && [ "$body" = SPIRAL_DEBIAN_OK ]; then break; fi
+    fi
     sleep 1
 done
-[ "$body" = SPIRAL_DEBIAN_OK ] || exit 84
+case "$body" in SPIRAL_DEBIAN_OK|SPIRAL_ROOTFS_OK) ;; *) exit 84;; esac
 busybox awk '/^Uid:/ && $2==10001 && $3==10001 && $4==10001 && $5==10001 {ok=1} END {exit !ok}' "/proc/$pid/status" || exit 84
-printf '%s
-' "$pid" >"$private/storage-pid"
-printf '%s
-' ROOTFS_READY_DISK_RO >"$private/storage-ready"
+printf '%s\n' "$pid" >"$private/storage-pid"
+printf '%s\n' ROOTFS_READY_DISK_RO >"$private/storage-ready"
 printf '%s\n' DISK_RO >/run/spiral-diag/boot-mode
 printf '0\n' >/run/spiral-diag/boot-count
 busybox chmod 644 /run/spiral-diag/boot-mode /run/spiral-diag/boot-count

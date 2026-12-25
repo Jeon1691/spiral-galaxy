@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Distro-neutral entrypoint for SpiralGalaxy ARM64 Linux server runtime.
+exec /usr/bin/spiral-debian-server "$@"

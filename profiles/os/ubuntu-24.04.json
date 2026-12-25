@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "ubuntu-24.04",
+  "name": "Ubuntu 24.04 LTS (noble) ARM64",
+  "distro_id": "ubuntu",
+  "version_id": "24.04",
+  "codename": "noble",
+  "arch": "arm64",
+  "libc": "glibc-multiarch",
+  "package_manager": "apt",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/library/ubuntu:24.04",
+    "native_method": "debootstrap",
+    "mirror": "http://ports.ubuntu.com/ubuntu-ports",
+    "packages": [
+      "apt",
+      "ca-certificates",
+      "curl",
+      "e2fsprogs",
+      "iproute2",
+      "iputils-ping",
+      "nftables",
+      "openssh-server",
+      "procps",
+      "wireguard-tools"
+    ]
+  }
+}

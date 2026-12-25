@@ -21,7 +21,19 @@ if [ -d "$root/etc" ] && [ ! -L "$root/etc" ] &&
         config=quiet
     fi
 fi
-printf 'SPIRAL_DEBIAN_OK\n' >"$dir/health.txt"
+health_token=SPIRAL_ROOTFS_OK
+if [ -r "$root/etc/spiral-root-version" ] && [ ! -L "$root/etc/spiral-root-version" ]; then
+    case "$(busybox head -c 64 "$root/etc/spiral-root-version" | busybox tr -d '\r\n')" in
+        spiral-debian12-storage-v1) health_token=SPIRAL_DEBIAN_OK ;;
+    esac
+else
+    health_token=SPIRAL_DEBIAN_OK
+fi
+printf '%s\n' "$health_token" >"$dir/health.txt"
 printf '%s\n' "$config" >"$dir/profile.txt"
+if [ -r /run/spiral-diag/os-token ]; then
+    busybox cp -f /run/spiral-diag/os-token "$dir/os.txt" 2>/dev/null || :
+    busybox chmod 444 "$dir/os.txt" 2>/dev/null || :
+fi
 busybox chmod 444 "$dir/health.txt" "$dir/profile.txt"
 exec busybox httpd -f -p 127.0.0.1:8081 -u 10001:10001 -h "$dir"

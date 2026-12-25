@@ -5,6 +5,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 [ -r /etc/spiral-device.conf ] || exit 89
 . /etc/spiral-device.conf
+[ -r /usr/lib/spiral/rootfs-helpers.sh ] && . /usr/lib/spiral/rootfs-helpers.sh
 priv=/run/spiral-private
 lo="$priv/storage-root"
 state="$priv/persist-state"
@@ -72,26 +73,25 @@ loop=$(losetup --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIR
 [ "$(busybox cat "/sys/class/block/${loop##*/}/size")" = "$SPIRAL_STATE_SECTORS_512B" ] || exit 97
 
 # Seamless one-time offline ext4 expansion if the bounded write window grew above the existing ext4 size
+# Supports glibc-multiarch (Debian/Ubuntu), musl (Alpine), glibc /lib64 (Fedora/Arch), or initramfs e2fsprogs
 target_blocks_4k=$((SPIRAL_STATE_LENGTH / 4096))
 target_mib=$((SPIRAL_STATE_LENGTH / 1048576))
-ld="$lo/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
-libpath="$lo/lib/aarch64-linux-gnu:$lo/usr/lib/aarch64-linux-gnu"
 size_diag="OVERLAY_SIZE_CHECK_SKIPPED"
-if [ -x "$ld" ] && [ -x "$lo/sbin/dumpe2fs" ] && [ -x "$lo/sbin/e2fsck" ] && [ -x "$lo/sbin/resize2fs" ]; then
-    cur_blocks=$("$ld" --library-path "$libpath" "$lo/sbin/dumpe2fs" -h "$loop" 2>/dev/null | busybox awk '/^Block count:/ {print $3; exit}') || cur_blocks=
+if command -v spiral_exec_e2fsprog >/dev/null 2>&1; then
+    cur_blocks=$(spiral_exec_e2fsprog "$lo" dumpe2fs -h "$loop" 2>/dev/null | busybox awk '/^Block count:/ {print $3; exit}') || cur_blocks=
     case "$cur_blocks" in
         ''|*[!0-9]*)
-            size_diag="OVERLAY_SIZE_UNPARSEABLE"
+            size_diag="OVERLAY_SIZE_CHECK_SKIPPED"
             ;;
         *)
             if [ "$cur_blocks" -gt 0 ] && [ "$cur_blocks" -lt "$target_blocks_4k" ]; then
                 printf '[options]\nbroken_system_clock = true\n' > "$priv/e2fsck.conf"
                 fsck_rc=0
-                E2FSPROGS_CONFIG="$priv/e2fsck.conf" "$ld" --library-path "$libpath" "$lo/sbin/e2fsck" -f -p "$loop" >/dev/null 2>&1 || fsck_rc=$?
+                E2FSPROGS_CONFIG="$priv/e2fsck.conf" spiral_exec_e2fsprog "$lo" e2fsck -f -p "$loop" >/dev/null 2>&1 || fsck_rc=$?
                 [ "$fsck_rc" -le 1 ] || exit 97
-                E2FSPROGS_CONFIG="$priv/e2fsck.conf" "$ld" --library-path "$libpath" "$lo/sbin/resize2fs" "$loop" >/dev/null 2>&1 || exit 97
+                E2FSPROGS_CONFIG="$priv/e2fsck.conf" spiral_exec_e2fsprog "$lo" resize2fs "$loop" >/dev/null 2>&1 || exit 97
                 busybox rm -f "$priv/e2fsck.conf"
-                new_blocks=$("$ld" --library-path "$libpath" "$lo/sbin/dumpe2fs" -h "$loop" 2>/dev/null | busybox awk '/^Block count:/ {print $3; exit}') || new_blocks=0
+                new_blocks=$(spiral_exec_e2fsprog "$lo" dumpe2fs -h "$loop" 2>/dev/null | busybox awk '/^Block count:/ {print $3; exit}') || new_blocks=0
                 [ "$new_blocks" = "$target_blocks_4k" ] || exit 97
                 size_diag="OVERLAY_EXPANDED ${cur_blocks}->${new_blocks} (${target_mib} MiB)"
             else
@@ -129,10 +129,18 @@ http_pid=$!
 http_ok=0
 for _ in 1 2 3 4; do
     [ -r "/proc/$http_pid/status" ] || exit 99
-    if body=$(busybox chroot "$lo" /usr/bin/curl --noproxy '*' -fsS --connect-timeout 1 --max-time 2 http://127.0.0.1:8081/health.txt 2>/dev/null) && [ "$body" = SPIRAL_DEBIAN_OK ]; then
-        http_ok=1
-        break
+    body=""
+    if command -v spiral_http_get >/dev/null 2>&1; then
+        body=$(spiral_http_get "$lo" http://127.0.0.1:8081/health.txt 2>/dev/null || true)
+    else
+        body=$(busybox chroot "$lo" /usr/bin/curl --noproxy '*' -fsS --connect-timeout 1 --max-time 2 http://127.0.0.1:8081/health.txt 2>/dev/null || true)
     fi
+    case "$body" in
+        SPIRAL_DEBIAN_OK|SPIRAL_ROOTFS_OK)
+            http_ok=1
+            break
+            ;;
+    esac
     sleep 1
 done
 [ "$http_ok" = 1 ] || exit 99

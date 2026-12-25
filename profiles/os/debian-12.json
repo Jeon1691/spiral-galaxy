@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "debian-12",
+  "name": "Debian 12 (bookworm) ARM64",
+  "distro_id": "debian",
+  "version_id": "12",
+  "codename": "bookworm",
+  "arch": "arm64",
+  "libc": "glibc-multiarch",
+  "package_manager": "apt",
+  "root_version_marker": "spiral-debian12-storage-v1",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/library/debian:12-slim",
+    "native_method": "debootstrap",
+    "mirror": "https://deb.debian.org/debian",
+    "packages": [
+      "apt",
+      "ca-certificates",
+      "curl",
+      "e2fsprogs",
+      "iproute2",
+      "iputils-ping",
+      "nftables",
+      "openssh-server",
+      "procps",
+      "wireguard-tools"
+    ]
+  }
+}

@@ -29,7 +29,7 @@ start() {
   vm_up=1
   local pid
   pid=$(cat vm/debian-lab.pid)
-  test -n "$pid"
+  [[ -n "$pid" ]]
   lsof -nP -a -p "$pid" -iTCP:22295 -sTCP:LISTEN | grep -q '127.0.0.1:22295'
   ready
 }
@@ -72,12 +72,12 @@ pass ssh 'key login; effective password and interactive auth disabled; localhost
 ./ssh-vm.sh 'umask 077; cat > "$HOME/.spiralgalaxy-synthetic-v1"; sync' <fixtures/persistence.txt
 data=$(sum_file fixtures/persistence.txt)
 h1=$(sum_file fixtures/status-v1.json); h2=$(sum_file fixtures/status-v2.json)
-deploy fixtures/status-v1.json "$h1"; test "$(served_sum)" = "$h1"
-deploy fixtures/status-v2.json "$h2"; test "$(served_sum)" = "$h2"
-if deploy fixtures/status-v1.json "$h2"; then echo 'Unexpected acceptance of wrong digest' >&2; exit 1; else test "$?" -eq 42; fi
-test "$(served_sum)" = "$h2"
-deploy fixtures/status-v1.json "$h1"; test "$(served_sum)" = "$h1"
-test "$(mark_sum)" = "$data"
+deploy fixtures/status-v1.json "$h1"; [[ "$(served_sum)" == "$h1" ]]
+deploy fixtures/status-v2.json "$h2"; [[ "$(served_sum)" == "$h2" ]]
+if deploy fixtures/status-v1.json "$h2"; then echo 'Unexpected acceptance of wrong digest' >&2; exit 1; else [[ "$?" -eq 42 ]]; fi
+[[ "$(served_sum)" == "$h2" ]]
+deploy fixtures/status-v1.json "$h1"; [[ "$(served_sum)" == "$h1" ]]
+[[ "$(mark_sum)" == "$data" ]]
 pass deployment 'v1 > v2 > v1; wrong digest refused; synthetic dataset unchanged'
 pid0=$(./ssh-vm.sh 'systemctl show --value -p MainPID g950n-lab-health.service')
 [[ "$pid0" =~ ^[1-9][0-9]*$ ]]
@@ -88,7 +88,7 @@ for _ in {1..20}; do
   if [[ "$last" != 0 && "$last" != "$pid0" ]] && [[ "$(served_sum 2>/dev/null || true)" == "$h1" ]]; then break; fi
   sleep 1
 done
-test "$last" != 0 && test "$last" != "$pid0"; test "$(served_sum)" = "$h1"
+[[ "$last" != 0 && "$last" != "$pid0" && "$(served_sum)" == "$h1" ]]
 pass service_recovery 'isolated fixture symptom: new service PID and original response after process stop'
 python3 - "$PWD/$RUN/canary-port" <<'PY' &
 import http.server
@@ -108,7 +108,7 @@ PY
 canary_pid=$!
 for _ in {1..30}; do [[ -s "$RUN/canary-port" ]] && break; sleep .2; done
 port=$(cat "$RUN/canary-port"); [[ "$port" =~ ^[1-9][0-9]*$ ]]
-test "$(curl -fsS --max-time 3 "http://127.0.0.1:$port/")" = SPIRAL_LOCAL_CANARY
+[[ "$(curl -fsS --max-time 3 "http://127.0.0.1:$port/")" == SPIRAL_LOCAL_CANARY ]]
 probe=$(./ssh-vm.sh "python3 - $port" <<'PYPROBE'
 import errno
 import socket
@@ -130,7 +130,7 @@ case "$probe" in
   *) echo "Unexpected guest canary result: $probe" >&2; exit 1 ;;
 esac
 kill "$canary_pid"; wait "$canary_pid" 2>/dev/null || true; canary_pid=
-test "$(served_sum)" = "$h1"
+[[ "$(served_sum)" == "$h1" ]]
 pass isolation 'local host canary reachable on Mac, blocked through guest NAT; SSH and service still work'
 boot=$(./ssh-vm.sh 'cat /proc/sys/kernel/random/boot_id')
 printf 'cycle\tssh_ready_seconds\tnew_boot_id\tfile_hash\tservice\n' >"$RUN/coldboot.tsv"
@@ -140,9 +140,9 @@ for n in 1 2 3; do
   start
   elapsed=$(( $(date +%s) - start_sec ))
   next=$(./ssh-vm.sh 'cat /proc/sys/kernel/random/boot_id')
-  test "$boot" != "$next"
-  test "$(mark_sum)" = "$data"
-  test "$(served_sum)" = "$h1"
+  [[ "$boot" != "$next" ]]
+  [[ "$(mark_sum)" == "$data" ]]
+  [[ "$(served_sum)" == "$h1" ]]
   printf '%s\t%s\tyes\tmatch\tactive\n' "$n" "$elapsed" >>"$RUN/coldboot.tsv"
   boot=$next
 done

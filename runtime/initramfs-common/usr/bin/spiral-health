@@ -17,7 +17,15 @@ boot_mode() {
 }
 case "${SSH_ORIGINAL_COMMAND:-status}" in
   status)
-    printf 'SPIRAL_SSH_OK DEBIAN=12 ARCH=%s KERNEL=%s UID=10001 %s\n' "$(uname -m)" "$(uname -r)" "$(boot_mode)"
+    os_tok="debian:12"
+    if [ -r /run/spiral-diag/os-token ]; then
+      IFS= read -r os_tok < /run/spiral-diag/os-token || os_tok="debian:12"
+    fi
+    if [ "$os_tok" = "debian:12" ]; then
+      printf 'SPIRAL_SSH_OK DEBIAN=12 ARCH=%s KERNEL=%s UID=10001 %s\n' "$(uname -m)" "$(uname -r)" "$(boot_mode)"
+    else
+      printf 'SPIRAL_SSH_OK OS=%s ARCH=%s KERNEL=%s UID=10001 %s\n' "$os_tok" "$(uname -m)" "$(uname -r)" "$(boot_mode)"
+    fi
     ;;
   boot-info)
     bid=UNAVAILABLE
@@ -147,7 +155,7 @@ END
     if [ "$SSH_ORIGINAL_COMMAND" = release-upload ]; then exec /usr/bin/spiral-inbox release-upload; fi
     if [ -r /run/spiral-diag/release ]; then busybox cat /run/spiral-diag/release; else printf 'SUPERVISOR_PENDING\n'; fi
     ;;
-  wifi|rootfs|autostart|server|ipv4|battery-guard|overlay-size|services|services-detail|containers|wg0|ota-slot|ota-slot-live)
+  wifi|rootfs|autostart|server|ipv4|battery-guard|overlay-size|services|services-detail|containers|wg0|ota-slot|ota-slot-live|os-release|os-label|os-token)
     f=/run/spiral-diag/$SSH_ORIGINAL_COMMAND
     if [ -r "$f" ]; then busybox cat "$f"; else printf 'SUPERVISOR_PENDING\n'; fi
     ;;

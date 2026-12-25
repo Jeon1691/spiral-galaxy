@@ -31,8 +31,10 @@ from typing import Any
 
 try:
     from tools._path_guard import ensure_child_path, sanitize_cli_path
+    from tools.build_rootfs import generate_rootfs_bundle
 except ImportError:
     from _path_guard import ensure_child_path, sanitize_cli_path
+    from build_rootfs import generate_rootfs_bundle
 
 MAGIC_SPGROOT1 = b"SPGROOT1"
 SEAL_AREA_BYTES = 4096
@@ -150,7 +152,13 @@ def _render_device_conf(profile: dict[str, Any], state_uuid: str) -> str:
     )
 
 
-def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, repo_root: Path | None = None) -> dict[str, Any]:
+def build_plan(
+    port_path: Path,
+    out_dir: Path,
+    state_uuid: str | None = None,
+    repo_root: Path | None = None,
+    os_profile: str = "debian-12",
+) -> dict[str, Any]:
     repo = sanitize_cli_path(repo_root, must_exist=True) if repo_root is not None else Path(__file__).resolve().parents[1]
     safe_port = sanitize_cli_path(port_path, must_exist=True)
     safe_out = sanitize_cli_path(out_dir)
@@ -165,6 +173,16 @@ def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, re
     conf_path = ensure_child_path(safe_out, "spiral-device.conf")
     hdr_path.write_text(hdr, encoding="utf-8")
     conf_path.write_text(conf, encoding="utf-8")
+
+    # Generate declarative OS rootfs bundle matching the port's sealed_root_bytes
+    sealed_mib = int(profile["storage"]["sealed_root_bytes"]) // (1024 * 1024)
+    rootfs_out = ensure_child_path(safe_out, "rootfs-builder")
+    rootfs_plan = generate_rootfs_bundle(
+        os_profile,
+        rootfs_out,
+        size_mib=sealed_mib,
+        profiles_dir=repo / "profiles" / "os",
+    )
 
     # Verify committed header parity if present in the device directory
     committed_hdr = safe_port.parent / "kernel/patches/spiral-write-window.h"
@@ -195,6 +213,16 @@ def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, re
         "schema": 1,
         "device_id": profile["id"],
         "status": profile["status"],
+        "os_profile": {
+            "id": rootfs_plan["profile_id"],
+            "name": rootfs_plan["name"],
+            "distro_id": rootfs_plan["distro_id"],
+            "version_id": rootfs_plan["version_id"],
+            "libc": rootfs_plan["libc"],
+            "package_manager": rootfs_plan["package_manager"],
+            "root_version_marker": rootfs_plan["root_version_marker"],
+            "rootfs_size_mib": rootfs_plan["rootfs_size_mib"],
+        },
         "state_uuid": resolved_uuid,
         "write_window_512b": [first, limit],
         "writable_mib": int(profile["storage"]["writable_length_bytes"]) // (1024 * 1024),
@@ -202,11 +230,18 @@ def build_plan(port_path: Path, out_dir: Path, state_uuid: str | None = None, re
         "generated_files": {
             "write_window_header": str(hdr_path),
             "device_conf": str(conf_path),
+            "rootfs_builder_dir": str(rootfs_out),
         },
         "pipeline_steps": [
             {
                 "step": "validate_port",
                 "cmd": f"cargo run --locked -p spiral-cli -- port validate {safe_port.relative_to(repo)}",
+            },
+            {
+                "step": "build_rootfs",
+                "os_profile": rootfs_plan["profile_id"],
+                "oci_cmd": f"sh {rootfs_out}/build-rootfs-oci.sh {safe_out}/rootfs-{rootfs_plan['profile_id']}.ext4 {sealed_mib}",
+                "native_cmd": f"sh {rootfs_out}/build-rootfs-native.sh {safe_out}/rootfs-{rootfs_plan['profile_id']}.ext4 {sealed_mib}",
             },
             {
                 "step": "fetch_upstream_patches",
@@ -379,6 +414,11 @@ def main(argv: list[str] | None = None) -> int:
     p_plan.add_argument("--port", type=Path, required=True)
     p_plan.add_argument("--out", type=Path, required=True)
     p_plan.add_argument("--state-uuid", default=None)
+    p_plan.add_argument(
+        "--os",
+        default="debian-12",
+        help="Target Linux OS profile ID (debian-12, debian-13, ubuntu-24.04, alpine-3.21, fedora-41, arch-arm64) or JSON path",
+    )
 
     p_seal = sub.add_parser("seal-rootfs", help="Append SPGROOT1 Ed25519 + SHA-256 trailer to raw rootfs")
     p_seal.add_argument("--rootfs", type=Path, required=True)
@@ -394,8 +434,11 @@ def main(argv: list[str] | None = None) -> int:
         res = init_keys(args.out, force=args.force)
         print(f"KEYS_INITIALIZED uuid={res['state_uuid']} pub_sha256={res['public_der_sha256']}")
     elif args.cmd == "plan":
-        res = build_plan(args.port.resolve(), args.out, state_uuid=args.state_uuid)
-        print(f"BUILD_PLAN_OK model={res['device_id']['model']} writable_mib={res['writable_mib']} header_match={res['header_matches_committed']}")
+        res = build_plan(args.port.resolve(), args.out, state_uuid=args.state_uuid, os_profile=args.os)
+        print(
+            f"BUILD_PLAN_OK model={res['device_id']['model']} os={res['os_profile']['id']} "
+            f"writable_mib={res['writable_mib']} header_match={res['header_matches_committed']}"
+        )
     elif args.cmd == "seal-rootfs":
         res = seal_rootfs(args.rootfs, args.key, args.out)
         print(f"SEAL_ROOTFS_OK bytes={res['payload_bytes']} sha256={res['sha256']}")

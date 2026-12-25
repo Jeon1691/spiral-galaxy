@@ -5,6 +5,7 @@ export PATH=/usr/sbin:/usr/bin:/bin
 umask 077
 [ -r /etc/spiral-device.conf ] || exit 63
 . /etc/spiral-device.conf
+[ -r /usr/lib/spiral/rootfs-helpers.sh ] && . /usr/lib/spiral/rootfs-helpers.sh
 inbox=/run/spiral-inbox
 private=/run/spiral-private
 busybox mkdir -p "$inbox" "$private" /run/spiral-diag
@@ -50,7 +51,11 @@ setup_wifi() (
         sleep 1
     done
     report wifi "WIFI_CONNECTED LINK_LOCAL_ONLY ${SPIRAL_WIFI_IPV6}"
-    [ -x /usr/bin/spiral-debian-server ] && /usr/bin/spiral-debian-server &
+    if [ -x /usr/bin/spiral-linux-server ]; then
+        /usr/bin/spiral-linux-server &
+    elif [ -x /usr/bin/spiral-debian-server ]; then
+        /usr/bin/spiral-debian-server &
+    fi
 )
 setup_rootfs() (
     set -eu
@@ -59,15 +64,21 @@ setup_rootfs() (
     [ "${actual%% *}" = "$expected" ] || exit 65
     [ "$(busybox wc -c <"$private/rootfs.request")" -eq "$bytes" ] || exit 65
     report rootfs ROOTFS_UNPACKING_RAM
-    busybox mkdir -p "$private/debian"
-    mount -t tmpfs -o size=450m,mode=0755,nosuid,nodev tmpfs "$private/debian" || exit 71
-    busybox tar -xzpf "$private/rootfs.request" -C "$private/debian" || exit 72
-    busybox chroot "$private/debian" /usr/bin/apt --version >/dev/null || exit 73
-    busybox chroot "$private/debian" /usr/bin/dpkg --audit || exit 74
-    busybox chroot "$private/debian" /usr/bin/apt-get check >/dev/null || exit 75
+    busybox mkdir -p "$private/rootfs"
+    mount -t tmpfs -o size=450m,mode=0755,nosuid,nodev tmpfs "$private/rootfs" || exit 71
+    busybox tar -xzpf "$private/rootfs.request" -C "$private/rootfs" || exit 72
+    if command -v spiral_check_pkg_db >/dev/null 2>&1; then
+        pkg_tag=$(spiral_check_pkg_db "$private/rootfs") || exit 73
+        spiral_publish_os_diag "$private/rootfs" /run/spiral-diag
+    else
+        busybox chroot "$private/rootfs" /usr/bin/apt --version >/dev/null || exit 73
+        busybox chroot "$private/rootfs" /usr/bin/dpkg --audit || exit 74
+        busybox chroot "$private/rootfs" /usr/bin/apt-get check >/dev/null || exit 75
+        pkg_tag="APT_OK DPKG_AUDIT_OK"
+    fi
     busybox rm -f "$private/rootfs.request"
-    [ -L "$private/active" ] || busybox ln -s debian "$private/active" || exit 76
-    report rootfs 'ROOTFS_READY_RAM APT_OK DPKG_AUDIT_OK'
+    [ -L "$private/active" ] || busybox ln -s rootfs "$private/active" || exit 76
+    report rootfs "ROOTFS_READY_RAM ${pkg_tag}"
 )
 apply_release() (
     set -eu
@@ -87,18 +98,28 @@ apply_release() (
     case "$generation" in ''|*[!0-9]*) exit 81;; esac
     [ -L "$private/active" ] || exit 82
     previous=$(busybox readlink "$private/active") || exit 82
-    case "$previous" in debian) current=0;; debian-r[0-9]*) current=${previous#debian-r};; *) exit 82;; esac
+    case "$previous" in
+        debian|rootfs) current=0;;
+        debian-r[0-9]*) current=${previous#debian-r};;
+        rootfs-r[0-9]*) current=${previous#rootfs-r};;
+        *) exit 82;;
+    esac
     case "$current" in ''|*[!0-9]*) exit 82;; esac
     [ "$generation" -gt "$current" ] || exit 83
-    target="debian-r$generation"
+    target="rootfs-r$generation"
     mountpoint="$private/$target"
     [ ! -e "$mountpoint" ] || { mountpoint=; exit 84; }
     busybox mkdir "$mountpoint" || exit 84
     mount -t tmpfs -o size=450m,mode=0755,nosuid,nodev tmpfs "$mountpoint" || exit 85
     busybox tar -xzpf "$payload" -C "$mountpoint" || exit 86
-    busybox chroot "$mountpoint" /usr/bin/apt-get check >/dev/null || exit 87
-    audit=$(busybox chroot "$mountpoint" /usr/bin/dpkg --audit) || exit 88
-    [ -z "$audit" ] || exit 88
+    if command -v spiral_check_pkg_db >/dev/null 2>&1; then
+        spiral_check_pkg_db "$mountpoint" >/dev/null || exit 87
+        spiral_publish_os_diag "$mountpoint" /run/spiral-diag
+    else
+        busybox chroot "$mountpoint" /usr/bin/apt-get check >/dev/null || exit 87
+        audit=$(busybox chroot "$mountpoint" /usr/bin/dpkg --audit) || exit 88
+        [ -z "$audit" ] || exit 88
+    fi
     busybox ln -s "$target" "$private/active.next" || exit 89
     busybox mv -Tf "$private/active.next" "$private/active" || exit 89
     committed=1
@@ -136,7 +157,7 @@ while :; do
         if busybox grep -q '^ROOTFS_READY_RAM' /run/spiral-diag/rootfs; then busybox rm -f "$private/rootfs.request"
         elif setup_rootfs; then :; else
             code=$?
-            busybox umount "$private/debian" 2>/dev/null || :
+            busybox umount "$private/rootfs" 2>/dev/null || busybox umount "$private/debian" 2>/dev/null || :
             busybox rm -f "$private/rootfs.request"
             report rootfs "ROOTFS_FAILED_STAGE_$code"
         fi

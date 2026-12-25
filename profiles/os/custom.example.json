@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "custom-linux",
+  "name": "Custom ARM64 Linux Rootfs (Bring-Your-Own Tarball / OCI)",
+  "distro_id": "linux",
+  "version_id": "custom",
+  "codename": "custom",
+  "arch": "aarch64",
+  "libc": "glibc",
+  "package_manager": "custom",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": false,
+  "bootstrap": {
+    "oci_image": "localhost/my-custom-arm64-linux:latest",
+    "native_method": "tarball",
+    "mirror": "https://example.invalid/custom-arm64-rootfs.tar.gz",
+    "packages": []
+  }
+}

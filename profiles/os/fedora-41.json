@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "fedora-41",
+  "name": "Fedora 41 ARM64",
+  "distro_id": "fedora",
+  "version_id": "41",
+  "codename": "41",
+  "arch": "aarch64",
+  "libc": "glibc",
+  "package_manager": "dnf",
+  "root_version_marker": "spiral-rootfs-v2",
+  "recommended_rootfs_mib": 768,
+  "ssh_supports_pam": true,
+  "bootstrap": {
+    "oci_image": "docker.io/library/fedora:41",
+    "native_method": "dnf-installroot",
+    "mirror": "https://dl.fedoraproject.org/pub/fedora/linux/releases/41/Everything/aarch64/os/",
+    "packages": [
+      "ca-certificates",
+      "curl-minimal",
+      "e2fsprogs",
+      "iproute",
+      "nftables",
+      "openssh-server",
+      "procps-ng",
+      "wireguard-tools"
+    ]
+  }
+}

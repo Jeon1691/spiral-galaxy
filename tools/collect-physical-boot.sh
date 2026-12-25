@@ -20,13 +20,13 @@ USAGE
 }
 
 PROFILE=""
-if [ "${1:-}" = "--profile" ]; then
-  [ "$#" -ge 3 ] || usage
+if [[ "${1:-}" == "--profile" ]]; then
+  [[ "$#" -ge 3 ]] || usage
   PROFILE="$2"
   shift 2
 fi
 
-[ "$#" -ge 1 ] || usage
+[[ "$#" -ge 1 ]] || usage
 TAG="$1"
 IFACE="${2:-en0}"
 KH="${SPIRAL_KNOWN_HOSTS:?Set SPIRAL_KNOWN_HOSTS}"
@@ -36,7 +36,7 @@ OUT_DIR="${SPIRAL_OUT_DIR:-./evidence}"
 PROF_ALIAS="spiral-g955n-r10"
 PROF_ADDR="fe80::53:47ff:fe95:5010"
 PROF_PORT="2222"
-if [ -n "$PROFILE" ]; then
+if [[ -n "$PROFILE" ]]; then
   IFS=$'\t' read -r PROF_ALIAS PROF_ADDR PROF_PORT <<EOF
 $(python3 -c 'import json,sys; n=json.load(open(sys.argv[1]))["network"]; print(f"{n[\"host_alias\"]}\t{n[\"wifi_link_local_ipv6\"]}\t{n[\"ssh_port\"]}")' "$PROFILE")
 EOF
@@ -70,23 +70,23 @@ for i in $(seq 1 20); do
   sleep 3
 done
 
-[ "$CONNECTED" = 1 ] || { echo "FAILED_TO_CONNECT_AUTONOMOUS_WIFI_${TAG}" >&2; exit 1; }
+[[ "$CONNECTED" == 1 ]] || { echo "FAILED_TO_CONNECT_AUTONOMOUS_WIFI_${TAG}" >&2; exit 1; }
 
 for cmd in boot-info smoke power ufs-info net-info wifi usb-state ramcheck; do
   echo "=== $cmd ===" | tee -a "$LOG"
   ssh "${SSH_OPTS[@]}" "spiral@${ADDR}%${IFACE}" "$cmd" 2>&1 | tee -a "$LOG"
 done
 
-if [ -n "$KERNEL" ]; then
-  grep -qx "SPIRAL_SSH_OK DEBIAN=12 ARCH=aarch64 KERNEL=${KERNEL} UID=10001 DISK_OVERLAY" "$LOG"
+if [[ -n "$KERNEL" ]]; then
+  grep -qE "^SPIRAL_SSH_OK (DEBIAN=12|OS=[A-Za-z0-9._:-]+) ARCH=aarch64 KERNEL=${KERNEL} UID=10001 DISK_OVERLAY$" "$LOG"
 else
-  grep -qE '^SPIRAL_SSH_OK DEBIAN=12 ARCH=aarch64 KERNEL=[A-Za-z0-9._+-]+ UID=10001 DISK_OVERLAY$' "$LOG"
+  grep -qE '^SPIRAL_SSH_OK (DEBIAN=12|OS=[A-Za-z0-9._:-]+) ARCH=aarch64 KERNEL=[A-Za-z0-9._+-]+ UID=10001 DISK_OVERLAY$' "$LOG"
 fi
 grep -qx 'BOOT_MODE=DISK_OVERLAY' "$LOG"
 grep -qx 'AUTOSTART=DISK_DEBIAN_PROFILE_AND_BOUNDED_OVERLAY_READY' "$LOG"
-grep -qx 'OVERLAY_HEALTH=SPIRAL_DEBIAN_OK' "$LOG"
+grep -qE '^OVERLAY_HEALTH=(SPIRAL_DEBIAN_OK|SPIRAL_ROOTFS_OK)$' "$LOG"
 grep -qx 'SPIRAL_RAM_RW_CLEANUP_OK UID=10001' "$LOG"
-if [ -n "${SPIRAL_FIXTURE_SHA:-}" ]; then
+if [[ -n "${SPIRAL_FIXTURE_SHA:-}" ]]; then
   grep -qx "FIXTURE_SHA256=${SPIRAL_FIXTURE_SHA}" "$LOG"
 fi
 echo "=== PHYSICAL_${TAG}_AUTONOMOUS_WIFI_PASS ===" | tee -a "$LOG"

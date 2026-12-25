@@ -4,8 +4,8 @@ cd "$(dirname "$0")/vm"
 BASE=debian-12-genericcloud-arm64.qcow2
 SHARE="$(brew --prefix qemu)/share/qemu"
 PORT=22295
-test -r "$BASE"
-test -r cidata.iso
+[[ -r "$BASE" ]]
+[[ -r cidata.iso ]]
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null; then
   echo "Port $PORT is already in use; no processes were changed." >&2
   exit 1

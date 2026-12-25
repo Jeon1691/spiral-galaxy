@@ -1,15 +1,22 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 set -eu
 export PATH=/usr/sbin:/usr/bin:/bin
 umask 077
 [ "$#" -eq 1 ] || exit 64
 disk=$1
 private=/run/spiral-private
+[ -r /usr/lib/spiral/rootfs-helpers.sh ] && . /usr/lib/spiral/rootfs-helpers.sh
 [ -d "$disk/etc" ] && [ ! -L "$disk/etc" ] || exit 65
 [ -d "$disk/etc/spiral" ] && [ ! -L "$disk/etc/spiral" ] || exit 65
 config="$disk/etc/spiral"
-[ -r "$disk/etc/spiral-root-version" ] && [ ! -L "$disk/etc/spiral-root-version" ] || exit 65
-[ "$(busybox head -c 64 "$disk/etc/spiral-root-version")" = spiral-debian12-storage-v1 ] || exit 65
+if command -v spiral_validate_root_version >/dev/null 2>&1; then
+  spiral_validate_root_version "$disk/etc/spiral-root-version" || exit 65
+  spiral_publish_os_diag "$disk" /run/spiral-diag
+else
+  [ -r "$disk/etc/spiral-root-version" ] && [ ! -L "$disk/etc/spiral-root-version" ] || exit 65
+  [ "$(busybox head -c 64 "$disk/etc/spiral-root-version")" = spiral-debian12-storage-v1 ] || exit 65
+fi
 for file in wifi.signed ssh-host.signed; do
   [ -f "$config/$file" ] && [ ! -L "$config/$file" ] || exit 66
   [ "$(busybox stat -c '%u:%a' "$config/$file")" = '0:600' ] || exit 66
