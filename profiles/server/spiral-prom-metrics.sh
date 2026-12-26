@@ -28,7 +28,7 @@ emit_metrics() {
   if [ -r "$DIAG_DIR/boot-count" ]; then
     read -r boot_count < "$DIAG_DIR/boot-count" 2>/dev/null || boot_count=0
   fi
-  case "$boot_count" in ''|*[!0-9]*) boot_count=0 ;; esac
+  case "$boot_count" in ''|*[!0-9]*) boot_count=0 ;; *) : ;; esac
   echo "# HELP spiral_boot_count Persistent cold boot counter from bounded state overlay."
   echo "# TYPE spiral_boot_count counter"
   printf 'spiral_boot_count %s\n' "$boot_count"
@@ -131,8 +131,8 @@ emit_metrics() {
     hname=$(cat "$h/name" 2>/dev/null | tr -cd 'a-zA-Z0-9_-' || basename "$h")
     for inp in "$h"/temp*_input; do
       [ -r "$inp" ] || continue
-      val=$(cat "$inp" 2>/dev/null || continue)
-      case "$val" in ''|*[!0-9-]*) continue ;; esac
+      val=$(cat "$inp" 2>/dev/null) || continue
+      case "$val" in ''|*[!0-9-]*) continue ;; *) : ;; esac
       lbl_f="${inp%_input}_label"
       lbl=$(cat "$lbl_f" 2>/dev/null | tr -cd 'a-zA-Z0-9_-' || basename "$inp" _input)
       awk -v chip="$hname" -v sensor="$lbl" -v mv="$val" \
@@ -144,8 +144,8 @@ emit_metrics() {
   echo "# TYPE spiral_thermal_zone_celsius gauge"
   for z in /sys/class/thermal/thermal_zone*; do
     [ -r "$z/temp" ] || continue
-    val=$(cat "$z/temp" 2>/dev/null || continue)
-    case "$val" in ''|*[!0-9-]*) continue ;; esac
+    val=$(cat "$z/temp" 2>/dev/null) || continue
+    case "$val" in ''|*[!0-9-]*) continue ;; *) : ;; esac
     ztype=$(cat "$z/type" 2>/dev/null | tr -cd 'a-zA-Z0-9_-' || basename "$z")
     awk -v zone="$ztype" -v mv="$val" \
       'BEGIN { printf "spiral_thermal_zone_celsius{zone=\"%s\"} %.2f\n", zone, mv / 1000.0 }'

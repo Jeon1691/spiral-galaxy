@@ -194,8 +194,8 @@ while [ $# -gt 0 ]; do
       [ $# -gt 0 ] || { echo "ERROR: --lease requires seconds" >&2; exit 2; }
       case "$1" in
         *[!0-9]*|"") echo "ERROR: --lease must be a non-negative integer" >&2; exit 2 ;;
+        *) lease="$1" ;;
       esac
-      lease="$1"
       ;;
     --force-no-wifi)
       force_no_wifi=1

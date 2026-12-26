@@ -131,7 +131,9 @@ static int max77865_read_charge_status(struct g955n_charger_inputs *inputs)
 static void max77865_kick_wdt_if_enabled(struct g955n_charger_inputs *inputs,
 					 int online)
 {
-	int cnfg00, cnfg06, ret;
+	int cnfg00;
+	int cnfg06;
+	int ret;
 
 	cnfg00 = i2c_smbus_read_byte_data(inputs->client, MAX77865_CNFG_00);
 	WRITE_ONCE(inputs->cnfg00, cnfg00);
@@ -157,7 +159,10 @@ static void max77865_kick_wdt_if_enabled(struct g955n_charger_inputs *inputs,
 static int max77865_set_charging_enabled(struct g955n_charger_inputs *inputs,
 					 bool enable)
 {
-	int cnfg00, new_val, ret, status;
+	int cnfg00;
+	int new_val;
+	int ret;
+	int status;
 
 	mutex_lock(&inputs->lock);
 	cnfg00 = i2c_smbus_read_byte_data(inputs->client, MAX77865_CNFG_00);
@@ -286,7 +291,9 @@ static void max77865_poll_inputs(struct work_struct *work)
 {
 	struct g955n_charger_inputs *inputs =
 		container_of(to_delayed_work(work), struct g955n_charger_inputs, poll);
-	int value, old, status;
+	int value;
+	int old;
+	int status;
 
 	mutex_lock(&inputs->lock);
 	value = max77865_read_inputs(inputs->client);

@@ -27,15 +27,15 @@ spiral-verify-storage-root: verify-sealed-root.c release-pub.h
 	$(CC) $(CFLAGS) -static $< -o $@ $(STATIC_CRYPTO_LIBS)
 	$(STRIP) $@
 
-spiral-verify-hostkey: verify-hostkey-profile.c release-pub.h
+spiral-verify-hostkey: verify-hostkey-profile.c verify-profile.h release-pub.h
 	$(CC) $(CFLAGS) -static $< -o $@ $(STATIC_CRYPTO_LIBS)
 	$(STRIP) $@
 
-spiral-verify-wifi: verify-wifi-profile.c release-pub.h
+spiral-verify-wifi: verify-wifi-profile.c verify-profile.h release-pub.h
 	$(CC) $(CFLAGS) -static $< -o $@ $(STATIC_CRYPTO_LIBS)
 	$(STRIP) $@
 
-spiral-verify-release: verify-release.c release-pub.h
+spiral-verify-release: verify-release.c verify-profile.h release-pub.h
 	$(CC) $(CFLAGS) -static $< -o $@ $(STATIC_CRYPTO_LIBS)
 	$(STRIP) $@
 

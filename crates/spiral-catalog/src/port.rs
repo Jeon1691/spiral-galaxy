@@ -164,6 +164,14 @@ impl PortProfile {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
+        self.validate_identity_and_boot()?;
+        self.validate_storage_device()?;
+        self.validate_storage_layout()?;
+        self.validate_network()?;
+        self.validate_recovery_requirements()
+    }
+
+    fn validate_identity_and_boot(&self) -> Result<(), Error> {
         if self.schema != 1 {
             return Err(Error::UnsupportedSchema(self.schema));
         }
@@ -200,7 +208,10 @@ impl PortProfile {
         {
             return Err(bad("boot.bootargs_extra"));
         }
+        Ok(())
+    }
 
+    fn validate_storage_device(&self) -> Result<(), Error> {
         let s = &self.storage;
         if !safe_token(&s.partition_name) {
             return Err(bad("storage.partition_name"));
@@ -223,6 +234,11 @@ impl PortProfile {
         if s.logical_block_size != 512 && s.logical_block_size != 4096 {
             return Err(bad("storage.logical_block_size"));
         }
+        Ok(())
+    }
+
+    fn validate_storage_layout(&self) -> Result<(), Error> {
+        let s = &self.storage;
         let blk = u64::from(s.logical_block_size);
         let part_bytes = s
             .size_512b
@@ -274,7 +290,10 @@ impl PortProfile {
                 return Err(bad("storage.ota_slot_b_offset_bytes"));
             }
         }
+        Ok(())
+    }
 
+    fn validate_network(&self) -> Result<(), Error> {
         if self.network.ssh_port == 0 {
             return Err(bad("network.ssh_port"));
         }
@@ -290,7 +309,10 @@ impl PortProfile {
         if !self.network.wlan_modules.iter().all(|m| safe_token(m)) {
             return Err(bad("network.wlan_modules"));
         }
+        Ok(())
+    }
 
+    fn validate_recovery_requirements(&self) -> Result<(), Error> {
         if self.power.min_preflight_capacity_pct == 0 || self.power.min_preflight_capacity_pct > 100
         {
             return Err(bad("power.min_preflight_capacity_pct"));

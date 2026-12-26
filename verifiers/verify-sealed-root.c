@@ -38,9 +38,15 @@ static int read_exact(int fd, void *buf, size_t n, off_t offset)
 int main(int argc, char **argv)
 {
     struct stat st;
-    int fd=-1, rc=1, ro=0;
-    uint64_t extent=0, t0=0, dt=0;
-    unsigned char hdr[48], sig[64], digest[32];
+    int fd=-1;
+    int rc=1;
+    int ro=0;
+    uint64_t extent=0;
+    uint64_t t0;
+    uint64_t dt;
+    unsigned char hdr[48];
+    unsigned char sig[64];
+    unsigned char digest[32];
     static unsigned char buf[1024*1024];
     unsigned int digest_len=0;
     EVP_PKEY *key=NULL;
@@ -68,9 +74,9 @@ int main(int argc, char **argv)
             (void)posix_fadvise(fd,(off_t)(done_bytes-PROGRESS_STEP),(off_t)PROGRESS_STEP,POSIX_FADV_DONTNEED);
             dt=now_ms()-t0;
             fprintf(stderr,"SPIRAL_VERIFY_ROOT %llu/768 MiB (%llu.%01llus)\n",
-                    (unsigned long long)(done_bytes/(1024ULL*1024)),
-                    (unsigned long long)(dt/1000ULL),
-                    (unsigned long long)((dt%1000ULL)/100ULL));
+                    done_bytes / (1024ULL * 1024),
+                    dt / 1000ULL,
+                    (dt % 1000ULL) / 100ULL);
         }
     }
     if(EVP_DigestFinal_ex(ctx,digest,&digest_len)!=1 || digest_len!=sizeof digest ||

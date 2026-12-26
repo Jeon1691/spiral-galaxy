@@ -37,6 +37,7 @@ import sys
 import tempfile
 import uuid
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -290,6 +291,24 @@ def compute_outside_hashes(disk_path: Path, geom: dict[str, Any], sentinel_len: 
                 for name, (start, end) in outside_ranges(geom, sentinel_len).items()}
 
 
+def _archive_paths(stage_dir: Path) -> list[Path]:
+    all_paths: list[Path] = []
+    for root, dirs, files in os.walk(stage_dir):
+        dirs.sort()
+        files.sort()
+        rp = Path(root)
+        if rp != stage_dir:
+            all_paths.append(rp)
+        for name in files:
+            all_paths.append(rp / name)
+        # Include symlinked directories if any
+        symlink_dirs = [d for d in dirs if (rp / d).is_symlink()]
+        for d in symlink_dirs:
+            all_paths.append(rp / d)
+            dirs.remove(d)
+    return all_paths
+
+
 def pack_cpio_gz(stage_dir: Path, out_cpio_gz: Path) -> None:
     """Create a deterministic newc CPIO gzipped initramfs archive from `stage_dir`."""
     buf = io.BytesIO()
@@ -311,22 +330,7 @@ def pack_cpio_gz(stage_dir: Path, out_cpio_gz: Path) -> None:
             if pad2:
                 buf.write(b"\x00" * pad2)
 
-    all_paths: list[Path] = []
-    for root, dirs, files in os.walk(stage_dir):
-        dirs.sort()
-        files.sort()
-        rp = Path(root)
-        if rp != stage_dir:
-            all_paths.append(rp)
-        for name in files:
-            all_paths.append(rp / name)
-        # Include symlinked directories if any
-        symlink_dirs = [d for d in dirs if (rp / d).is_symlink()]
-        for d in symlink_dirs:
-            all_paths.append(rp / d)
-            dirs.remove(d)
-
-    for p in all_paths:
+    for p in _archive_paths(stage_dir):
         rel = p.relative_to(stage_dir).as_posix()
         st = os.lstat(p)
         if stat.S_ISLNK(st.st_mode):
@@ -428,35 +432,21 @@ def run_dry_run(port_path: Path, out_dir: Path | None = None) -> dict[str, Any]:
             tmp_ctx.cleanup()
 
 
-def run_live_qemu(
-    port_path: Path,
-    kernel_path: Path,
-    stage_dir: Path,
-    *,
-    ota_slot_bin: Path | None = None,
-    verify_root_bin: Path | None = None,
-    release_key_pem: Path | None = None,
-    rootfs_ext4: Path | None = None,
-    evidence_dir: Path | None = None,
-    timeout_sec: int = 90,
-    common_init_probe: bool = False,
-) -> dict[str, Any]:
-    """Run component checks on the virtual storage layout from port_path."""
+COMMON_BIN = TOOLS_DIR.parent / "runtime/initramfs-common/usr/bin"
+
+
+def _validate_probe_options(verify_root_bin: Path | None, release_key_pem: Path | None,
+                            rootfs_ext4: Path | None, common_init_probe: bool) -> None:
     if bool(verify_root_bin) != bool(release_key_pem):
         raise ValueError("--verify-root-bin and --key must be supplied together")
     if common_init_probe and not verify_root_bin:
         raise ValueError("--common-init-probe requires --verify-root-bin and --key")
     if rootfs_ext4 and not verify_root_bin:
         raise ValueError("--rootfs requires --verify-root-bin and --key")
-    safe_port = sanitize_cli_path(port_path, must_exist=True)
-    safe_kernel = sanitize_cli_path(kernel_path, must_exist=True)
-    safe_stage = sanitize_cli_path(stage_dir, must_exist=True)
-    safe_ota = sanitize_cli_path(ota_slot_bin, must_exist=True) if ota_slot_bin else None
-    safe_verify = sanitize_cli_path(verify_root_bin, must_exist=True) if verify_root_bin else None
-    safe_key = sanitize_cli_path(release_key_pem, must_exist=True) if release_key_pem else None
-    safe_rootfs = sanitize_cli_path(rootfs_ext4, must_exist=True) if rootfs_ext4 else None
-    safe_ev = sanitize_cli_path(evidence_dir) if evidence_dir is not None else None
 
+
+def _live_target(safe_port: Path, safe_kernel: Path, safe_stage: Path,
+                 safe_rootfs: Path | None) -> tuple[str, dict[str, Any], dict[str, Any]]:
     qemu = shutil.which("qemu-system-aarch64")
     if not qemu:
         raise RuntimeError("qemu-system-aarch64 not found in PATH")
@@ -471,155 +461,16 @@ def run_live_qemu(
         raise ValueError("Live QEMU checks require a virtual /dev/vda partition profile")
     if safe_rootfs and (not safe_rootfs.is_file() or safe_rootfs.stat().st_size != geom["sealed_root_bytes"]):
         raise ValueError("--rootfs must match sealed_root_bytes exactly")
-    device_conf = build_release.render_port(safe_port, str(uuid.uuid4()))["device_conf"]
-    accel_args = detect_qemu_accel()
+    return qemu, profile, geom
 
-    # Never mix logs from separate runs, including a previous successful summary.
-    ev_dir = safe_ev or Path(tempfile.mkdtemp(prefix="spiral-qemu-evidence-"))
-    ev_dir.mkdir(parents=True, exist_ok=True)
-    if any(ev_dir.iterdir()):
-        ev_dir = Path(tempfile.mkdtemp(prefix="run-", dir=ev_dir))
-    print(f"QEMU evidence directory: {ev_dir}", file=sys.stderr)
-    use_crypto_verify = safe_verify is not None
-    checks = {
-        "gpt": "not_run",
-        "shared_userdata_audit": "not_run",
-        "tamper_fallback": "not_run" if use_crypto_verify else "skipped",
-        "cold_boots": "not_run",
-        "spgroot1": "not_run" if use_crypto_verify else "skipped",
-        "ota_state_machine": "not_run" if safe_ota else "skipped",
-        "outside_window": "not_run",
-        "common_init_fallback": "not_run" if common_init_probe else "skipped",
-        "full_common_init": "skipped",
-    }
-    summary_path = ev_dir / "qualification-summary.json"
-    summary = {
-        "mode": "live",
-        "scope": "qemu_components",
-        "payload": "supplied_rootfs" if safe_rootfs else "synthetic",
-        "device_id": profile["id"],
-        "port_status": profile["status"],
-        "accel": accel_args,
-        "write_window_512b": geom["write_window_512b"],
-        "checks": checks,
-        "evidence_dir": str(ev_dir),
-    }
 
-    work = Path(tempfile.mkdtemp(prefix="spiral-qemu-live-"))
-    try:
-        # 1. Prepare 4K GPT disk matching exact port.json geometry
-        current_check = "gpt"
-        disk = work / "qemu-scaffold-gpt.raw"
-        write_gpt_disk(disk, geom)
-        summary["gpt"] = verify_gpt_disk(disk, geom)
-        checks["gpt"] = "passed"
-
-        # 2. Prepare a signed payload only when a matching verifier and key are supplied.
-        sealed_bytes = geom["sealed_root_bytes"]
-        sealed_total = geom["sealed_total_bytes"]
-        sealed_file = work / "sealed-root.img"
-        if safe_verify and safe_key:
-            current_check = "spgroot1"
-            raw_root = safe_rootfs or work / "raw-root.img"
-            if not safe_rootfs:
-                with raw_root.open("wb") as f:
-                    f.truncate(sealed_bytes)
-                    f.seek(0)
-                    f.write(b"SPIRAL_QEMU_SEALED_BASELINE_V1\n" * 128)
-            build_release.seal_rootfs(raw_root, safe_key, sealed_file)
-            if sealed_file.stat().st_size != sealed_total:
-                raise ValueError("Sealed payload size does not match port geometry")
-            # Copy sealed root into exact partition offset on GPT disk
-            with sealed_file.open("rb") as src, disk.open("r+b") as dst:
-                dst.seek(geom["part_offset_bytes"])
-                shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
-        else:
-            # Pure synthetic marker check when no external Ed25519 verifier binary is supplied
-            with disk.open("r+b") as dst:
-                dst.seek(geom["part_offset_bytes"])
-                dst.write(b"SPIRAL_QEMU_SYNTHETIC_BASELINE\n")
-
-        # 3. Plant post-window sentinel right after writable window
-        current_check = "outside_window"
-        post_off = geom["part_offset_bytes"] + geom["writable_offset_bytes"] + geom["writable_length_bytes"]
-        if post_off + len(SENTINEL_BYTES) <= geom["part_offset_bytes"] + geom["part_bytes"]:
-            with disk.open("r+b") as dst:
-                dst.seek(post_off)
-                dst.write(SENTINEL_BYTES)
-
-        outside_before = compute_outside_hashes(disk, geom)
-
-        # 4. Use the current shared helpers, independent of stale copies in the input stage.
-        current_check = "shared_userdata_audit"
-        stage = work / "stage"
-        shutil.copytree(safe_stage, stage, symlinks=True)
-        common = TOOLS_DIR.parent / "runtime/initramfs-common/usr/bin"
-        def install_helper(src: Path, name: str) -> None:
-            dst = ensure_child_path(stage, "usr", "bin", name)
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dst)
-            dst.chmod(0o755)
-
-        conf_path = ensure_child_path(stage, "etc", "spiral-device.conf")
-        conf_path.parent.mkdir(parents=True, exist_ok=True)
-        conf_path.write_text(device_conf, encoding="utf-8")
-        install_helper(common / "spiral-userdata-audit", "spiral-userdata-audit")
-        if safe_verify:
-            for name in ("spiral-autostart-from-userdata", "spiral-activate-sealed-root"):
-                install_helper(common / name, name)
-            install_helper(safe_verify, "spiral-verify-storage-root")
-        if safe_ota:
-            install_helper(safe_ota, "spiral-ota-slot")
-
-        def run_boot(init_script: str, drive_args: list[str], log_name: str) -> str:
-            init_path = stage / "init"
-            init_path.unlink(missing_ok=True)
-            init_path.write_text(init_script, encoding="utf-8")
-            init_path.chmod(0o755)
-            initrd = work / f"{log_name}.cpio.gz"
-            pack_cpio_gz(stage, initrd)
-            cmd = [
-                qemu,
-                *accel_args,
-                "-m",
-                "1024",
-                "-nodefaults",
-                "-nographic",
-                "-serial",
-                "stdio",
-                "-kernel",
-                str(safe_kernel),
-                "-initrd",
-                str(initrd),
-                *drive_args,
-                "-append",
-                "console=ttyAMA0 loglevel=4 panic=1",
-                "-no-reboot",
-            ]
-            log_path = ev_dir / f"{log_name}.log"
-            with log_path.open("wb") as log:
-                subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=timeout_sec, check=True)
-            output = log_path.read_text(encoding="utf-8", errors="replace")
-            if "Kernel panic - not syncing" in output:
-                raise RuntimeError(f"Kernel panic during {log_name}, see {log_path}")
-            return output
-
-        # Boot a read-only GPT disk. Inject a single changed byte only on the
-        # temporary disk and only for the shared activation-path negative test.
-        part_dev = geom["device_node"]
-        part_dev_name = part_dev.removeprefix("/dev/")
-        start_512b = geom["start_512b"]
-        size_512b = geom["size_512b"]
-        lbs = geom["logical_block_size"]
-        if use_crypto_verify:
-            tamper_offset = geom["part_offset_bytes"] + 4096
-            with disk.open("r+b") as f:
-                f.seek(tamper_offset)
-                baseline = f.read(1)
-                f.seek(tamper_offset)
-                f.write(bytes([baseline[0] ^ 1]))
-        neg_crypto_block = (
-            """
+def _negative_init(geom: dict[str, Any], use_crypto_verify: bool) -> str:
+    part_dev = geom["device_node"]
+    part_dev_name = part_dev.removeprefix("/dev/")
+    start_512b = geom["start_512b"]
+    size_512b = geom["size_512b"]
+    neg_crypto_block = (
+        """
 test -x /usr/bin/spiral-verify-storage-root
 test ! -e /run/spiral-diag/autostart
 /usr/bin/spiral-autostart-from-userdata
@@ -629,11 +480,10 @@ test ! -e /run/spiral-private/persistence-ready
 test ! -e /run/spiral-diag/boot-mode
 echo "SCAFFOLD_TAMPER_REJECTED_OK"
 """
-            if use_crypto_verify
-            else ""
-        )
-
-        neg_init = f"""#!/bin/sh
+        if use_crypto_verify
+        else ""
+    )
+    return f"""#!/bin/sh
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 trap 'echo SCAFFOLD_NEGATIVE_TEST_FAILED; busybox poweroff -f' EXIT
@@ -658,96 +508,31 @@ echo "SCAFFOLD_SHARED_AUDIT_OK"
 trap - EXIT
 busybox poweroff -f
 """
-        neg_log = run_boot(
-            neg_init,
-            [
-                "-drive",
-                f"if=none,id=probe,file={disk},format=raw,readonly=on",
-                "-device",
-                f"virtio-blk-device,drive=probe,logical_block_size={lbs},physical_block_size={lbs}",
-            ],
-            "qemu-negative-test",
-        )
-        neg_lines = {ln.strip() for ln in neg_log.splitlines()}
-        for marker in ("SCAFFOLD_DT_OK", "SCAFFOLD_SHARED_AUDIT_OK"):
-            if marker not in neg_lines:
-                raise RuntimeError(f"Negative QEMU test missing {marker}:\n{neg_log[-1500:]}")
-        checks["shared_userdata_audit"] = "passed"
-        if use_crypto_verify:
-            current_check = "tamper_fallback"
-            if "SCAFFOLD_TAMPER_REJECTED_OK" not in neg_lines:
-                raise RuntimeError(f"Missing shared activation rejection:\n{neg_log[-1500:]}")
-            checks["tamper_fallback"] = "passed"
-            if common_init_probe:
-                current_check = "common_init_fallback"
-                # Execute the repository /init as PID 1. Only the final USB
-                # diagnostics endpoint is replaced by a read-only observer.
-                for name in ("spiral-host-key", "spiral-ram-supervisor"):
-                    install_helper(common / name, name)
-                observer = ensure_child_path(stage, "usr", "bin", "usb-diag")
-                observer.unlink(missing_ok=True)
-                observer.write_text("""#!/bin/sh
-set -eu
-trap 'echo SCAFFOLD_COMMON_INIT_FAILED; busybox poweroff -f' EXIT
-test -s /run/ssh-host.pub
-busybox awk '$2 == "/sys" && $4 ~ /^ro,/ {ok=1} END {exit !ok}' /proc/mounts
-test ! -e /run/spiral-private/storage-ready
-test ! -e /run/spiral-private/persistence-ready
-for n in 1 2 3 4 5; do
-    test -s /run/spiral-diag/rootfs && break
-    sleep 1
-done
-busybox grep -qx ROOTFS_WAITING_FOR_APPROVED_BUNDLE /run/spiral-diag/rootfs
-echo SCAFFOLD_COMMON_INIT_FALLBACK_OK
-trap - EXIT
-busybox poweroff -f
-""", encoding="utf-8")
-                observer.chmod(0o755)
-                common_log = run_boot(
-                    (common.parents[1] / "init").read_text(encoding="utf-8"),
-                    [
-                        "-drive", f"if=none,id=probe,file={disk},format=raw,readonly=on",
-                        "-device", f"virtio-blk-device,drive=probe,logical_block_size={lbs},physical_block_size={lbs}",
-                    ],
-                    "qemu-common-init-fallback",
-                )
-                required = {
-                    "SPIRALGALAXY_EARLY_USERSPACE",
-                    "SPIRAL_DEVICE_TREE_MATCH=" + profile["id"]["model"],
-                    "SPIRAL_AUTOSTART=DISK_AUTOSTART_FALLBACK_SEAL_OR_DEPLOYMENT_STAGE_77",
-                    "SPIRAL_STAGE_USB_DIAG",
-                    "SCAFFOLD_COMMON_INIT_FALLBACK_OK",
-                }
-                common_lines = {line.strip() for line in common_log.splitlines()}
-                if not required <= common_lines or "SCAFFOLD_COMMON_INIT_FAILED" in common_lines:
-                    raise RuntimeError(f"Common init fallback failed: {common_log[-1500:]}")
-                checks["common_init_fallback"] = "passed"
-            with disk.open("r+b") as f:
-                f.seek(tamper_offset)
-                f.write(baseline)
-        if "SCAFFOLD_NEGATIVE_TEST_FAILED" in neg_lines:
-            raise RuntimeError("Read-only probe failed")
 
-        # --- Test B: 3x Cold Boots (Geometry + SPGROOT1 + 8 GiB Window OOB + Persistence + A/B OTA) ---
-        w_off = geom["writable_offset_bytes"]
-        w_len = geom["writable_length_bytes"]
-        w_sectors_512 = w_len // 512
-        w_blocks_4k = w_len // 4096
-
-        verify_step = (
-            f"""
+def _coldboot_init(geom: dict[str, Any], use_crypto_verify: bool, use_ota: bool) -> str:
+    part_dev = geom["device_node"]
+    part_dev_name = part_dev.removeprefix("/dev/")
+    start_512b = geom["start_512b"]
+    size_512b = geom["size_512b"]
+    lbs = geom["logical_block_size"]
+    sealed_total = geom["sealed_total_bytes"]
+    w_off = geom["writable_offset_bytes"]
+    w_len = geom["writable_length_bytes"]
+    w_sectors_512 = w_len // 512
+    w_blocks_4k = w_len // 4096
+    verify_step = (
+        f"""
 echo SCAFFOLD_SPGROOT1_BEGIN
 rootdev=$("$loop_tool" --read-only --find --show --sector-size {lbs} --sizelimit {sealed_total} {part_dev})
 /usr/bin/spiral-verify-storage-root "$rootdev"
 echo "SCAFFOLD_SPGROOT1_VERIFIED_OK"
 "$loop_tool" -d "$rootdev" || true
 """
-            if use_crypto_verify
-            else ""
-        )
-
-        ota_step = (
-            """
+        if use_crypto_verify
+        else ""
+    )
+    ota_step = (
+        """
 if [ -x /usr/bin/spiral-ota-slot ]; then
     meta=/tmp/ota-state/slot-meta.txt
     busybox mkdir -p /tmp/ota-state
@@ -775,11 +560,10 @@ if [ -x /usr/bin/spiral-ota-slot ]; then
     fi
 fi
 """
-            if ota_slot_bin
-            else ""
-        )
-
-        coldboot_init = f"""#!/bin/sh
+        if use_ota
+        else ""
+    )
+    return f"""#!/bin/sh
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 trap 'echo SCAFFOLD_COLDBOOT_FAILED; busybox poweroff -f' EXIT
@@ -851,80 +635,347 @@ trap - EXIT
 busybox poweroff -f
 """
 
+def _check_boot_markers(n: int, out: str, lines: set[str], boot_ids: set[str]) -> None:
+    for req in (
+        "SCAFFOLD_GPT_GEOMETRY_OK",
+        "SCAFFOLD_OOB_WRITE_REJECTED_OK",
+        "SCAFFOLD_OVERLAYFS_OK",
+        f"BOOT_COUNT={n}",
+        f"SCAFFOLD_COLDBOOT_{n}_OK",
+    ):
+        if req not in lines:
+            raise RuntimeError(f"Cold boot {n} missing {req}:\n{out[-1500:]}")
+    ids = [ln.removeprefix("BOOT_ID=") for ln in lines if ln.startswith("BOOT_ID=")]
+    if len(ids) != 1 or str(uuid.UUID(ids[0])) != ids[0] or ids[0] in boot_ids:
+        raise RuntimeError(f"Cold boot {n} missing a distinct boot ID")
+    boot_ids.add(ids[0])
+
+
+@dataclass
+class _LiveGuest:
+    """One scratch GPT disk and stage, shared only by the boots of this run."""
+
+    work: Path
+    ev_dir: Path
+    qemu: str
+    kernel: Path
+    accel_args: list[str]
+    timeout_sec: int
+    geom: dict[str, Any]
+    checks: dict[str, str]
+    current_check: str = "gpt"
+
+    @property
+    def disk(self) -> Path:
+        return self.work / "qemu-scaffold-gpt.raw"
+
+    @property
+    def stage(self) -> Path:
+        return self.work / "stage"
+
+    def prepare_disk(self, safe_key: Path | None, safe_rootfs: Path | None) -> dict[str, str]:
+        geom, disk, work = self.geom, self.disk, self.work
+        sealed_bytes = geom["sealed_root_bytes"]
+        sealed_total = geom["sealed_total_bytes"]
+        sealed_file = work / "sealed-root.img"
+        if safe_key:
+            self.current_check = "spgroot1"
+            raw_root = safe_rootfs or work / "raw-root.img"
+            if not safe_rootfs:
+                with raw_root.open("wb") as f:
+                    f.truncate(sealed_bytes)
+                    f.seek(0)
+                    f.write(b"SPIRAL_QEMU_SEALED_BASELINE_V1\n" * 128)
+            build_release.seal_rootfs(raw_root, safe_key, sealed_file)
+            if sealed_file.stat().st_size != sealed_total:
+                raise ValueError("Sealed payload size does not match port geometry")
+            # Copy sealed root into exact partition offset on GPT disk
+            with sealed_file.open("rb") as src, disk.open("r+b") as dst:
+                dst.seek(geom["part_offset_bytes"])
+                shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
+        else:
+            # Pure synthetic marker check when no external Ed25519 verifier binary is supplied
+            with disk.open("r+b") as dst:
+                dst.seek(geom["part_offset_bytes"])
+                dst.write(b"SPIRAL_QEMU_SYNTHETIC_BASELINE\n")
+
+        # 3. Plant post-window sentinel right after writable window
+        self.current_check = "outside_window"
+        post_off = geom["part_offset_bytes"] + geom["writable_offset_bytes"] + geom["writable_length_bytes"]
+        if post_off + len(SENTINEL_BYTES) <= geom["part_offset_bytes"] + geom["part_bytes"]:
+            with disk.open("r+b") as dst:
+                dst.seek(post_off)
+                dst.write(SENTINEL_BYTES)
+
+        return compute_outside_hashes(disk, geom)
+
+    def install_helper(self, src: Path, name: str) -> None:
+        dst = ensure_child_path(self.stage, "usr", "bin", name)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        dst.chmod(0o755)
+
+    def prepare_stage(self, safe_stage: Path, device_conf: str, safe_verify: Path | None, safe_ota: Path | None) -> None:
+        self.current_check = "shared_userdata_audit"
+        shutil.copytree(safe_stage, self.stage, symlinks=True)
+        conf_path = ensure_child_path(self.stage, "etc", "spiral-device.conf")
+        conf_path.parent.mkdir(parents=True, exist_ok=True)
+        conf_path.write_text(device_conf, encoding="utf-8")
+        self.install_helper(COMMON_BIN / "spiral-userdata-audit", "spiral-userdata-audit")
+        if safe_verify:
+            for name in ("spiral-autostart-from-userdata", "spiral-activate-sealed-root"):
+                self.install_helper(COMMON_BIN / name, name)
+            self.install_helper(safe_verify, "spiral-verify-storage-root")
+        if safe_ota:
+            self.install_helper(safe_ota, "spiral-ota-slot")
+
+    def boot(self, init_script: str, log_name: str, *, readonly: bool) -> str:
+        stage = self.stage
+        drive = "probe" if readonly else "userdata"
+        options = "readonly=on" if readonly else "cache=writeback"
+        lbs = self.geom["logical_block_size"]
+        init_path = stage / "init"
+        init_path.unlink(missing_ok=True)
+        init_path.write_text(init_script, encoding="utf-8")
+        init_path.chmod(0o755)
+        initrd = self.work / f"{log_name}.cpio.gz"
+        pack_cpio_gz(stage, initrd)
+        cmd = [
+            self.qemu,
+            *self.accel_args,
+            "-m",
+            "1024",
+            "-nodefaults",
+            "-nographic",
+            "-serial",
+            "stdio",
+            "-kernel",
+            str(self.kernel),
+            "-initrd",
+            str(initrd),
+            "-drive",
+            f"if=none,id={drive},file={self.disk},format=raw,{options}",
+            "-device",
+            f"virtio-blk-device,drive={drive},logical_block_size={lbs},physical_block_size={lbs}",
+            "-append",
+            "console=ttyAMA0 loglevel=4 panic=1",
+            "-no-reboot",
+        ]
+        log_path = self.ev_dir / f"{log_name}.log"
+        with log_path.open("wb") as log:
+            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=self.timeout_sec, check=True)
+        output = log_path.read_text(encoding="utf-8", errors="replace")
+        if "Kernel panic - not syncing" in output:
+            raise RuntimeError(f"Kernel panic during {log_name}, see {log_path}")
+        return output
+
+    def probe_common_init(self, model: str) -> None:
+        self.current_check = "common_init_fallback"
+        # Execute the repository /init as PID 1. Only the final USB
+        # diagnostics endpoint is replaced by a read-only observer.
+        for name in ("spiral-host-key", "spiral-ram-supervisor"):
+            self.install_helper(COMMON_BIN / name, name)
+        observer = ensure_child_path(self.stage, "usr", "bin", "usb-diag")
+        observer.unlink(missing_ok=True)
+        observer.write_text("""#!/bin/sh
+set -eu
+trap 'echo SCAFFOLD_COMMON_INIT_FAILED; busybox poweroff -f' EXIT
+test -s /run/ssh-host.pub
+busybox awk '$2 == "/sys" && $4 ~ /^ro,/ {ok=1} END {exit !ok}' /proc/mounts
+test ! -e /run/spiral-private/storage-ready
+test ! -e /run/spiral-private/persistence-ready
+for n in 1 2 3 4 5; do
+    test -s /run/spiral-diag/rootfs && break
+    sleep 1
+done
+busybox grep -qx ROOTFS_WAITING_FOR_APPROVED_BUNDLE /run/spiral-diag/rootfs
+echo SCAFFOLD_COMMON_INIT_FALLBACK_OK
+trap - EXIT
+busybox poweroff -f
+""", encoding="utf-8")
+        observer.chmod(0o755)
+        common_log = self.boot(
+            (COMMON_BIN.parents[1] / "init").read_text(encoding="utf-8"),
+            "qemu-common-init-fallback", readonly=True,
+        )
+        required = {
+            "SPIRALGALAXY_EARLY_USERSPACE",
+            "SPIRAL_DEVICE_TREE_MATCH=" + model,
+            "SPIRAL_AUTOSTART=DISK_AUTOSTART_FALLBACK_SEAL_OR_DEPLOYMENT_STAGE_77",
+            "SPIRAL_STAGE_USB_DIAG",
+            "SCAFFOLD_COMMON_INIT_FALLBACK_OK",
+        }
+        common_lines = {line.strip() for line in common_log.splitlines()}
+        if not required <= common_lines or "SCAFFOLD_COMMON_INIT_FAILED" in common_lines:
+            raise RuntimeError(f"Common init fallback failed: {common_log[-1500:]}")
+        self.checks["common_init_fallback"] = "passed"
+
+    def probe_readonly(self, use_crypto_verify: bool, common_init_probe: bool, model: str) -> None:
+        # Change one byte on the scratch disk, then restore it before the writable boots.
+        tamper_offset = self.geom["part_offset_bytes"] + 4096
+        if use_crypto_verify:
+            with self.disk.open("r+b") as f:
+                f.seek(tamper_offset)
+                baseline = f.read(1)
+                f.seek(tamper_offset)
+                f.write(bytes([baseline[0] ^ 1]))
+        neg_log = self.boot(_negative_init(self.geom, use_crypto_verify), "qemu-negative-test", readonly=True)
+        neg_lines = {ln.strip() for ln in neg_log.splitlines()}
+        for marker in ("SCAFFOLD_DT_OK", "SCAFFOLD_SHARED_AUDIT_OK"):
+            if marker not in neg_lines:
+                raise RuntimeError(f"Negative QEMU test missing {marker}:\n{neg_log[-1500:]}")
+        self.checks["shared_userdata_audit"] = "passed"
+        if use_crypto_verify:
+            self.current_check = "tamper_fallback"
+            if "SCAFFOLD_TAMPER_REJECTED_OK" not in neg_lines:
+                raise RuntimeError(f"Missing shared activation rejection:\n{neg_log[-1500:]}")
+            self.checks["tamper_fallback"] = "passed"
+            if common_init_probe:
+                self.probe_common_init(model)
+            with self.disk.open("r+b") as f:
+                f.seek(tamper_offset)
+                f.write(baseline)
+        if "SCAFFOLD_NEGATIVE_TEST_FAILED" in neg_lines:
+            raise RuntimeError("Read-only probe failed")
+
+    def report_boot_failure(self, n: int, lines: set[str], use_crypto_verify: bool, use_ota: bool) -> None:
+        self.checks["cold_boots"] = "failed"
+        if use_crypto_verify and "SCAFFOLD_SPGROOT1_BEGIN" in lines and "SCAFFOLD_SPGROOT1_VERIFIED_OK" not in lines:
+            self.current_check = "spgroot1"
+        if use_ota and "SCAFFOLD_OTA_BEGIN" in lines and "SCAFFOLD_OTA_STATE_MACHINE_OK" not in lines:
+            self.current_check = "ota_state_machine"
+        raise RuntimeError(f"Cold boot {n} reported failure")
+
+    def cold_boots(self, use_crypto_verify: bool, use_ota: bool) -> int:
+        init = _coldboot_init(self.geom, use_crypto_verify, use_ota)
         boot_ids: set[str] = set()
         for n in (1, 2, 3):
-            current_check = "cold_boots"
-            out = run_boot(
-                coldboot_init,
-                [
-                    "-drive",
-                    f"if=none,id=userdata,file={disk},format=raw,cache=writeback",
-                    "-device",
-                    f"virtio-blk-device,drive=userdata,logical_block_size={lbs},physical_block_size={lbs}",
-                ],
-                f"qemu-coldboot-{n}",
-            )
+            self.current_check = "cold_boots"
+            out = self.boot(init, f"qemu-coldboot-{n}", readonly=False)
             lines = {ln.strip() for ln in out.splitlines()}
             if "SCAFFOLD_COLDBOOT_FAILED" in lines:
-                if use_crypto_verify and "SCAFFOLD_SPGROOT1_BEGIN" in lines and "SCAFFOLD_SPGROOT1_VERIFIED_OK" not in lines:
-                    current_check = "spgroot1"
-                if safe_ota and "SCAFFOLD_OTA_BEGIN" in lines and "SCAFFOLD_OTA_STATE_MACHINE_OK" not in lines:
-                    current_check = "ota_state_machine"
-                if current_check != "cold_boots":
-                    checks["cold_boots"] = "failed"
-                raise RuntimeError(f"Cold boot {n} reported failure")
-            for req in (
-                "SCAFFOLD_GPT_GEOMETRY_OK",
-                "SCAFFOLD_OOB_WRITE_REJECTED_OK",
-                "SCAFFOLD_OVERLAYFS_OK",
-                f"BOOT_COUNT={n}",
-                f"SCAFFOLD_COLDBOOT_{n}_OK",
-            ):
-                if req not in lines:
-                    raise RuntimeError(f"Cold boot {n} missing {req}:\n{out[-1500:]}")
-            ids = [ln.removeprefix("BOOT_ID=") for ln in lines if ln.startswith("BOOT_ID=")]
-            if len(ids) != 1 or str(uuid.UUID(ids[0])) != ids[0] or ids[0] in boot_ids:
-                raise RuntimeError(f"Cold boot {n} missing a distinct boot ID")
-            boot_ids.add(ids[0])
+                self.report_boot_failure(n, lines, use_crypto_verify, use_ota)
+            _check_boot_markers(n, out, lines, boot_ids)
             if use_crypto_verify:
-                current_check = "spgroot1"
+                self.current_check = "spgroot1"
                 if not {"SEALED_ROOT_HASH_AND_SIGNATURE_OK", "SCAFFOLD_SPGROOT1_VERIFIED_OK"} <= lines:
                     raise RuntimeError(f"Cold boot {n} missing successful verifier output")
-            if n == 1 and safe_ota:
-                current_check = "ota_state_machine"
+            if n == 1 and use_ota:
+                self.current_check = "ota_state_machine"
                 if "SCAFFOLD_OTA_STATE_MACHINE_OK" not in lines:
                     raise RuntimeError("OTA state-machine check did not report pass")
-                checks["ota_state_machine"] = "passed"
-        checks["cold_boots"] = "passed"
+                self.checks["ota_state_machine"] = "passed"
+        self.checks["cold_boots"] = "passed"
         if use_crypto_verify:
-            checks["spgroot1"] = "passed"
+            self.checks["spgroot1"] = "passed"
+        return len(boot_ids)
 
-        current_check = "outside_window"
-        outside_after = compute_outside_hashes(disk, geom)
-        if outside_before != outside_after:
-            raise RuntimeError(f"Outside-window bytes mutated!\nbefore={outside_before}\nafter={outside_after}")
-        checks["outside_window"] = "passed"
+    def check_outside_window(self, before: dict[str, str]) -> dict[str, str]:
+        self.current_check = "outside_window"
+        after = compute_outside_hashes(self.disk, self.geom)
+        if before != after:
+            raise RuntimeError(f"Outside-window bytes mutated!\nbefore={before}\nafter={after}")
+        self.checks["outside_window"] = "passed"
+        return after
 
-        complete = all(result == "passed" for name, result in checks.items()
-                       if name not in ("full_common_init", "common_init_fallback"))
-        summary.update({
-            "status": "QEMU_SCAFFOLD_COMPONENTS_PASSED" if complete else "QEMU_SCAFFOLD_COMPONENTS_PARTIAL",
-            "cold_boots": 3,
-            "distinct_boot_ids": len(boot_ids),
-            "spgroot1_crypto_verified": True if use_crypto_verify else None,
-            "tamper_rejected": True if use_crypto_verify else None,
-            "oob_write_rejected": True,
-            "overlayfs_verified": True,
-            "ota_state_machine_verified": True if safe_ota else None,
-            "ab_ota_rollback_verified": None,
-            "outside_window_byte_exact": True,
-            "outside_window_ranges_bytes": outside_ranges(geom),
-            "outside_window_hashes": outside_after,
-        })
+
+def _complete_report(summary: dict[str, Any], guest: _LiveGuest, boot_count: int,
+                     outside_after: dict[str, str]) -> None:
+    checks = guest.checks
+    use_crypto_verify = checks["spgroot1"] == "passed"
+    complete = all(result == "passed" for name, result in checks.items()
+                   if name not in ("full_common_init", "common_init_fallback"))
+    summary.update({
+        "status": "QEMU_SCAFFOLD_COMPONENTS_PASSED" if complete else "QEMU_SCAFFOLD_COMPONENTS_PARTIAL",
+        "cold_boots": 3,
+        "distinct_boot_ids": boot_count,
+        "spgroot1_crypto_verified": True if use_crypto_verify else None,
+        "tamper_rejected": True if use_crypto_verify else None,
+        "oob_write_rejected": True,
+        "overlayfs_verified": True,
+        "ota_state_machine_verified": True if checks["ota_state_machine"] == "passed" else None,
+        "ab_ota_rollback_verified": None,
+        "outside_window_byte_exact": True,
+        "outside_window_ranges_bytes": outside_ranges(guest.geom),
+        "outside_window_hashes": outside_after,
+    })
+
+
+def run_live_qemu(
+    port_path: Path,
+    kernel_path: Path,
+    stage_dir: Path,
+    *,
+    ota_slot_bin: Path | None = None,
+    verify_root_bin: Path | None = None,
+    release_key_pem: Path | None = None,
+    rootfs_ext4: Path | None = None,
+    evidence_dir: Path | None = None,
+    timeout_sec: int = 90,
+    common_init_probe: bool = False,
+) -> dict[str, Any]:
+    """Run component checks on the virtual storage layout from port_path."""
+    _validate_probe_options(verify_root_bin, release_key_pem, rootfs_ext4, common_init_probe)
+    safe_port = sanitize_cli_path(port_path, must_exist=True)
+    safe_kernel = sanitize_cli_path(kernel_path, must_exist=True)
+    safe_stage = sanitize_cli_path(stage_dir, must_exist=True)
+    safe_ota = sanitize_cli_path(ota_slot_bin, must_exist=True) if ota_slot_bin else None
+    safe_verify = sanitize_cli_path(verify_root_bin, must_exist=True) if verify_root_bin else None
+    safe_key = sanitize_cli_path(release_key_pem, must_exist=True) if release_key_pem else None
+    safe_rootfs = sanitize_cli_path(rootfs_ext4, must_exist=True) if rootfs_ext4 else None
+    safe_ev = sanitize_cli_path(evidence_dir) if evidence_dir is not None else None
+
+    qemu, profile, geom = _live_target(safe_port, safe_kernel, safe_stage, safe_rootfs)
+    device_conf = build_release.render_port(safe_port, str(uuid.uuid4()))["device_conf"]
+    accel_args = detect_qemu_accel()
+
+    # Never mix logs from separate runs, including a previous successful summary.
+    ev_dir = safe_ev or Path(tempfile.mkdtemp(prefix="spiral-qemu-evidence-"))
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    if any(ev_dir.iterdir()):
+        ev_dir = Path(tempfile.mkdtemp(prefix="run-", dir=ev_dir))
+    print(f"QEMU evidence directory: {ev_dir}", file=sys.stderr)
+    use_crypto_verify = safe_verify is not None
+    checks = {
+        "gpt": "not_run",
+        "shared_userdata_audit": "not_run",
+        "tamper_fallback": "not_run" if use_crypto_verify else "skipped",
+        "cold_boots": "not_run",
+        "spgroot1": "not_run" if use_crypto_verify else "skipped",
+        "ota_state_machine": "not_run" if safe_ota else "skipped",
+        "outside_window": "not_run",
+        "common_init_fallback": "not_run" if common_init_probe else "skipped",
+        "full_common_init": "skipped",
+    }
+    summary_path = ev_dir / "qualification-summary.json"
+    summary = {
+        "mode": "live",
+        "scope": "qemu_components",
+        "payload": "supplied_rootfs" if safe_rootfs else "synthetic",
+        "device_id": profile["id"],
+        "port_status": profile["status"],
+        "accel": accel_args,
+        "write_window_512b": geom["write_window_512b"],
+        "checks": checks,
+        "evidence_dir": str(ev_dir),
+    }
+
+    work = Path(tempfile.mkdtemp(prefix="spiral-qemu-live-"))
+    guest = _LiveGuest(work, ev_dir, qemu, safe_kernel, accel_args, timeout_sec, geom, checks)
+    try:
+        write_gpt_disk(guest.disk, geom)
+        summary["gpt"] = verify_gpt_disk(guest.disk, geom)
+        checks["gpt"] = "passed"
+        before = guest.prepare_disk(safe_key, safe_rootfs)
+        guest.prepare_stage(safe_stage, device_conf, safe_verify, safe_ota)
+        guest.probe_readonly(use_crypto_verify, common_init_probe, profile["id"]["model"])
+        boot_count = guest.cold_boots(use_crypto_verify, safe_ota is not None)
+        after = guest.check_outside_window(before)
+        _complete_report(summary, guest, boot_count, after)
         summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         return summary
     except Exception as exc:
-        checks[current_check] = "failed"
+        checks[guest.current_check] = "failed"
         summary.update(status="QEMU_SCAFFOLD_COMPONENTS_FAILED", error=str(exc))
         summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         raise

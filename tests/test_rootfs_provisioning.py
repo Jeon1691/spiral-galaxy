@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Offline tests of the generated builders and their per-device inputs."""
 
+import hashlib
 import json
 import os
 import shlex
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -203,6 +205,42 @@ printf complete > "$image"
             self.assertNotIn(str(path), [str(arg) for arg in argv])
             self.assertEqual(call.kwargs["stdin"].name, str(path.resolve()))
 
+    def compile_verifier(self, filename):
+        # Compile against the generated ephemeral public key, including the shared envelope reader.
+        source = ROOT / "verifiers"
+        build = self.work / "keys"
+        shutil.copyfile(source / "verify-profile.h", build / "verify-profile.h")
+        local = shutil.copyfile(source / filename, build / filename)
+        binary = self.bin / local.stem
+        flags = []
+        brew = Path("/opt/homebrew/opt/openssl@3")
+        if brew.is_dir():
+            flags = [f"-I{brew}/include", f"-L{brew}/lib"]
+        subprocess.run(["cc", *flags, local, "-o", binary, "-lcrypto"], check=True)
+        return binary
+
+    def test_release_verifier_streams_and_cleans_up_failed_output(self):
+        keys = init_keys(self.work / "keys")
+        binary = self.compile_verifier("verify-release.c")
+        payload = b"A" * 65536 + b"tail"
+        header = b"SPGRFS01" + struct.pack(">II", 7, len(payload)) + hashlib.sha256(payload).digest()
+        signature = provision.openssl_header(header, Path(keys["private_key"]))
+        signed = self.work / "release.signed"
+        output = self.work / "output"
+
+        signed.write_bytes(header + signature + payload[:-1] + b"X")
+        self.assertEqual(self.run_tool(binary, signed, output).returncode, 1)
+        self.assertFalse(output.exists())
+
+        signed.write_bytes(header + signature + payload)
+        result = self.run_tool(binary, signed, output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "7")
+        self.assertEqual(output.read_bytes(), payload)
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
+        self.assertEqual(self.run_tool(binary, signed, output).returncode, 1)
+        self.assertEqual(output.read_bytes(), payload)
+
     def test_signed_profiles_match_device_verifiers_and_state_plan(self):
         keys = init_keys(self.work / "keys")
         plan = build_plan(ROOT / "devices/samsung/sm-g991n/port.json", self.work / "plan",
@@ -227,15 +265,8 @@ printf complete > "$image"
         self.assertNotEqual(self.run_tool(*cmd, SPIRAL_DEVICE_CONF=str(conf)).returncode, 0)
         self.assertNotEqual(self.run_tool(*cmd, "767", **env).returncode, 0)
         for name, verifier in [("wifi", "wifi"), ("ssh-host", "hostkey")]:
-            # Compile the repository's verifiers against an ephemeral public header.
-            src = ROOT / "verifiers" / f"verify-{verifier}-profile.c"
-            local = shutil.copyfile(src, self.work / "keys" / src.name)
-            flags = []
-            brew = Path("/opt/homebrew/opt/openssl@3")
-            if brew.is_dir():
-                flags = [f"-I{brew}/include", f"-L{brew}/lib"]
-            subprocess.run(["cc", *flags, local, "-o", self.bin / verifier, "-lcrypto"], check=True)
-            p = self.run_tool(self.bin / verifier, signed / (name + ".signed"), self.work / name)
+            binary = self.compile_verifier(f"verify-{verifier}-profile.c")
+            p = self.run_tool(binary, signed / (name + ".signed"), self.work / name)
             self.assertEqual(p.stdout.strip(), "7", p.stderr)
             self.assertEqual((self.work / name).read_bytes(), (inputs / name).read_bytes())
 

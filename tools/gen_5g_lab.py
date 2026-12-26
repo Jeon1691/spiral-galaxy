@@ -30,7 +30,7 @@ TEST_MCCS = {"001", "999"}
 HEX32_RE = re.compile(r"^[0-9A-Fa-f]{32}$")
 HEX4_RE = re.compile(r"^[0-9A-Fa-f]{4}$")
 HEX12_RE = re.compile(r"^[0-9A-Fa-f]{12}$")
-IMSI_RE = re.compile(r"^[0-9]{15}$")
+IMSI_RE = re.compile(r"^\d{15}$", re.ASCII)
 LAB_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 DNN_RE = re.compile(r"^[A-Za-z0-9.-]{1,32}$")
@@ -53,7 +53,14 @@ def validate_5g_spec(spec: dict[str, Any], *, allow_custom_plmn: bool = False) -
             "rf_safety_ack must be set to 'SHIELDED_RF_CHAMBER_OR_COAX_ATTENUATED_ONLY'"
         )
 
-    plmn = spec.get("plmn")
+    plmn = _validate_plmn(spec.get("plmn"), allow_custom_plmn)
+    core = _validate_core(spec.get("core"))
+    gnb = _validate_gnb(spec.get("gnb"))
+    subscribers = _validate_subscribers(spec.get("subscribers"), plmn["mcc"] + plmn["mnc"])
+    return {"lab_name": lab_name, "plmn": plmn, "core": core, "gnb": gnb, "subscribers": subscribers}
+
+
+def _validate_plmn(plmn: object, allow_custom_plmn: bool) -> dict[str, Any]:
     if not isinstance(plmn, dict):
         raise ValueError("Missing plmn object")
     mcc = str(plmn.get("mcc", ""))
@@ -69,8 +76,18 @@ def validate_5g_spec(spec: dict[str, Any], *, allow_custom_plmn: bool = False) -
     dnn = str(plmn.get("dnn", ""))
     if not (1 <= tac <= 16777215) or not (1 <= sst <= 255) or not DNN_RE.fullmatch(dnn):
         raise ValueError(f"Invalid TAC/SST/DNN: tac={tac}, sst={sst}, dnn={dnn!r}")
+    return {"mcc": mcc, "mnc": mnc, "tac": tac, "sst": sst, "dnn": dnn}
 
-    core = spec.get("core")
+
+def _ue_dns(core: dict[str, Any]) -> str:
+    # Use the checked-in lab topology as the default when the caller omits DNS.
+    if "ue_dns_ip" not in core:
+        example = Path(__file__).resolve().parents[1] / "profiles/ran-5g/topology.example.json"
+        core = json.loads(example.read_text(encoding="utf-8"))["core"]
+    return str(ipaddress.IPv4Address(core["ue_dns_ip"]))
+
+
+def _validate_core(core: object) -> dict[str, Any]:
     if not isinstance(core, dict):
         raise ValueError("Missing core object")
     amf_ip = str(ipaddress.IPv4Address(core["amf_ngap_ip"]))
@@ -80,7 +97,7 @@ def validate_5g_spec(spec: dict[str, Any], *, allow_custom_plmn: bool = False) -
     ue_gw = ipaddress.IPv4Address(core["ue_gateway_ip"])
     if ue_gw not in ue_net or ue_gw in (ue_net.network_address, ue_net.broadcast_address):
         raise ValueError(f"ue_gateway_ip {ue_gw} outside usable range of {ue_net}")
-    ue_dns = str(ipaddress.IPv4Address(core.get("ue_dns_ip", "1.1.1.1")))
+    ue_dns = _ue_dns(core)
     wan_iface = str(core.get("wan_iface", "wlan0"))
     if not IFACE_RE.fullmatch(wan_iface):
         raise ValueError(f"Invalid wan_iface: {wan_iface!r}")
@@ -89,7 +106,22 @@ def validate_5g_spec(spec: dict[str, Any], *, allow_custom_plmn: bool = False) -
     if not (1 <= amf_port <= 65535) or not (1 <= upf_port <= 65535):
         raise ValueError("Invalid AMF/UPF port")
 
-    gnb = spec.get("gnb")
+    return {
+        "host_model": str(core.get("host_model", "SM-G991N")),
+        "amf_ngap_ip": amf_ip,
+        "amf_ngap_port": amf_port,
+        "upf_gtpu_ip": upf_ip,
+        "upf_gtpu_port": upf_port,
+        "ue_subnet_cidr": str(ue_net),
+        "ue_gateway_ip": str(ue_gw),
+        "ue_prefix_len": ue_net.prefixlen,
+        "ue_dns_ip": ue_dns,
+        "wan_iface": wan_iface,
+        "sbi_bind_ip": sbi_ip,
+    }
+
+
+def _validate_gnb(gnb: object) -> dict[str, Any]:
     if not isinstance(gnb, dict):
         raise ValueError("Missing gnb object")
     gnb_ip = str(ipaddress.IPv4Address(gnb["bind_ip"]))
@@ -111,67 +143,56 @@ def validate_5g_spec(spec: dict[str, Any], *, allow_custom_plmn: bool = False) -
     if not (0 <= pci <= 1007) or not (1 <= gnb_id <= 0xFFFFFFFF):
         raise ValueError(f"Invalid gNB ID / PCI: gnb_id={gnb_id}, pci={pci}")
 
-    subs = spec.get("subscribers")
+    return {
+        "bind_ip": gnb_ip,
+        "gnb_id": gnb_id,
+        "pci": pci,
+        "band": band,
+        "dl_arfcn": dl_arfcn,
+        "common_scs_khz": scs,
+        "bandwidth_mhz": bw,
+        "srate_mhz": SRATE_BY_BW[bw],
+        "sdr_driver": driver,
+        "sdr_device_args": str(gnb.get("sdr_device_args", "type=b200,num_recv_frames=64,num_send_frames=64")),
+        "sdr_clock": str(gnb.get("sdr_clock", "internal")),
+        "tx_gain_db": int(gnb.get("tx_gain_db", 50)),
+        "rx_gain_db": int(gnb.get("rx_gain_db", 40)),
+    }
+
+
+def _validate_subscriber(
+    sub: object, idx: int, plmn_prefix: str, seen_imsi: set[str]
+) -> dict[str, str]:
+    if not isinstance(sub, dict):
+        raise ValueError(f"subscribers[{idx}] must be an object")
+    sname = str(sub.get("name", ""))
+    imsi = str(sub.get("imsi", ""))
+    key_k = str(sub.get("k", "")).upper()
+    opc = str(sub.get("opc", "")).upper()
+    amf = str(sub.get("amf", "8000")).upper()
+    sqn = str(sub.get("sqn", "000000000022")).upper()
+    if not LAB_NAME_RE.fullmatch(sname):
+        raise ValueError(f"subscribers[{idx}].name invalid: {sname!r}")
+    if not IMSI_RE.fullmatch(imsi) or not imsi.startswith(plmn_prefix):
+        raise ValueError(f"subscribers[{idx}].imsi must be 15 digits starting with {plmn_prefix}")
+    if imsi in seen_imsi:
+        raise ValueError(f"Duplicate IMSI: {imsi}")
+    seen_imsi.add(imsi)
+    if not HEX32_RE.fullmatch(key_k) or not HEX32_RE.fullmatch(opc):
+        raise ValueError(f"subscribers[{idx}] K and OPc must be 32-hex Milenage keys")
+    if not HEX4_RE.fullmatch(amf) or not HEX12_RE.fullmatch(sqn):
+        raise ValueError(f"subscribers[{idx}] AMF/SQN format invalid")
+    return {"name": sname, "imsi": imsi, "k": key_k, "opc": opc, "amf": amf, "sqn": sqn}
+
+
+def _validate_subscribers(subs: object, plmn_prefix: str) -> list[dict[str, str]]:
     if not isinstance(subs, list) or not subs:
         raise ValueError("subscribers must be a non-empty list")
-    plmn_prefix = mcc + mnc
     seen_imsi: set[str] = set()
     norm_subs: list[dict[str, str]] = []
     for idx, sub in enumerate(subs):
-        if not isinstance(sub, dict):
-            raise ValueError(f"subscribers[{idx}] must be an object")
-        sname = str(sub.get("name", ""))
-        imsi = str(sub.get("imsi", ""))
-        key_k = str(sub.get("k", "")).upper()
-        opc = str(sub.get("opc", "")).upper()
-        amf = str(sub.get("amf", "8000")).upper()
-        sqn = str(sub.get("sqn", "000000000022")).upper()
-        if not LAB_NAME_RE.fullmatch(sname):
-            raise ValueError(f"subscribers[{idx}].name invalid: {sname!r}")
-        if not IMSI_RE.fullmatch(imsi) or not imsi.startswith(plmn_prefix):
-            raise ValueError(f"subscribers[{idx}].imsi must be 15 digits starting with {plmn_prefix}")
-        if imsi in seen_imsi:
-            raise ValueError(f"Duplicate IMSI: {imsi}")
-        seen_imsi.add(imsi)
-        if not HEX32_RE.fullmatch(key_k) or not HEX32_RE.fullmatch(opc):
-            raise ValueError(f"subscribers[{idx}] K and OPc must be 32-hex Milenage keys")
-        if not HEX4_RE.fullmatch(amf) or not HEX12_RE.fullmatch(sqn):
-            raise ValueError(f"subscribers[{idx}] AMF/SQN format invalid")
-        norm_subs.append({"name": sname, "imsi": imsi, "k": key_k, "opc": opc, "amf": amf, "sqn": sqn})
-
-    return {
-        "lab_name": lab_name,
-        "plmn": {"mcc": mcc, "mnc": mnc, "tac": tac, "sst": sst, "dnn": dnn},
-        "core": {
-            "host_model": str(core.get("host_model", "SM-G991N")),
-            "amf_ngap_ip": amf_ip,
-            "amf_ngap_port": amf_port,
-            "upf_gtpu_ip": upf_ip,
-            "upf_gtpu_port": upf_port,
-            "ue_subnet_cidr": str(ue_net),
-            "ue_gateway_ip": str(ue_gw),
-            "ue_prefix_len": ue_net.prefixlen,
-            "ue_dns_ip": ue_dns,
-            "wan_iface": wan_iface,
-            "sbi_bind_ip": sbi_ip,
-        },
-        "gnb": {
-            "bind_ip": gnb_ip,
-            "gnb_id": gnb_id,
-            "pci": pci,
-            "band": band,
-            "dl_arfcn": dl_arfcn,
-            "common_scs_khz": scs,
-            "bandwidth_mhz": bw,
-            "srate_mhz": SRATE_BY_BW[bw],
-            "sdr_driver": driver,
-            "sdr_device_args": str(gnb.get("sdr_device_args", "type=b200,num_recv_frames=64,num_send_frames=64")),
-            "sdr_clock": str(gnb.get("sdr_clock", "internal")),
-            "tx_gain_db": int(gnb.get("tx_gain_db", 50)),
-            "rx_gain_db": int(gnb.get("rx_gain_db", 40)),
-        },
-        "subscribers": norm_subs,
-    }
+        norm_subs.append(_validate_subscriber(sub, idx, plmn_prefix, seen_imsi))
+    return norm_subs
 
 
 def _render_open5gs_amf(cfg: dict[str, Any]) -> str:

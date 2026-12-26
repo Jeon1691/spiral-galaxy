@@ -32,6 +32,26 @@ def _validate_safe_relpath(relpath: str, field_name: str) -> list[str]:
     return segs
 
 
+def _validate_patch(entry: dict, idx: int) -> None:
+    if not isinstance(entry, dict):
+        raise ValueError(f"patches[{idx}] must be an object")
+    for key in ("name", "repo_path", "target", "sha256"):
+        if not isinstance(entry.get(key), str) or not entry[key]:
+            raise ValueError(f"patches[{idx}].{key} must be a non-empty string")
+    if not HEX64.fullmatch(entry["sha256"]):
+        raise ValueError(f"patches[{idx}].sha256 must be a 64-character lowercase hex digest")
+    if (
+        ".." in entry["name"]
+        or "/" in entry["name"]
+        or not SAFE_PATH_SEG_RE.fullmatch(entry["name"])
+        or ".." in entry["target"]
+        or "/" in entry["target"]
+        or not SAFE_PATH_SEG_RE.fullmatch(entry["target"])
+    ):
+        raise ValueError(f"patches[{idx}] contains unsafe path segment")
+    _validate_safe_relpath(entry["repo_path"], f"patches[{idx}].repo_path")
+
+
 def validate_manifest(data: dict) -> None:
     repo = data.get("upstream_repo", "")
     commit = data.get("pinned_commit", "")
@@ -45,23 +65,7 @@ def validate_manifest(data: dict) -> None:
         raise ValueError("patches must be a non-empty list")
     seen = set()
     for idx, entry in enumerate(patches):
-        if not isinstance(entry, dict):
-            raise ValueError(f"patches[{idx}] must be an object")
-        for key in ("name", "repo_path", "target", "sha256"):
-            if not isinstance(entry.get(key), str) or not entry[key]:
-                raise ValueError(f"patches[{idx}].{key} must be a non-empty string")
-        if not HEX64.fullmatch(entry["sha256"]):
-            raise ValueError(f"patches[{idx}].sha256 must be a 64-character lowercase hex digest")
-        if (
-            ".." in entry["name"]
-            or "/" in entry["name"]
-            or not SAFE_PATH_SEG_RE.fullmatch(entry["name"])
-            or ".." in entry["target"]
-            or "/" in entry["target"]
-            or not SAFE_PATH_SEG_RE.fullmatch(entry["target"])
-        ):
-            raise ValueError(f"patches[{idx}] contains unsafe path segment")
-        _validate_safe_relpath(entry["repo_path"], f"patches[{idx}].repo_path")
+        _validate_patch(entry, idx)
         pair = (entry["target"], entry["name"])
         if pair in seen:
             raise ValueError(f"duplicate patch entry {pair}")

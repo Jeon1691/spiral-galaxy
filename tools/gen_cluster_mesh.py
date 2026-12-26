@@ -25,11 +25,45 @@ except ImportError:
     from _path_guard import ensure_child_path, sanitize_cli_path
 
 
+def _valid_name(value: object) -> bool:
+    return isinstance(value, str) and bool(value) and all(c.isalnum() or c in "-_" for c in value)
+
+
+def _normalize_node(
+    node: dict[str, Any], idx: int, ip: ipaddress.IPv4Address, prefix_len: int, repo_root: Path | None
+) -> dict[str, Any]:
+    nname = node["name"]
+    port = int(node.get("listen_port", 51820))
+    if not (1 <= port <= 65535):
+        raise ValueError(f"nodes[{idx}].listen_port out of range: {port}")
+
+    port_profile = node.get("port_profile")
+    model = node.get("model", "UNKNOWN")
+    if port_profile and repo_root is not None:
+        p = repo_root / port_profile
+        if not p.is_file():
+            raise ValueError(f"nodes[{idx}].port_profile not found: {port_profile}")
+        pdata = json.loads(p.read_text(encoding="utf-8"))
+        model = pdata["id"]["model"]
+
+    return {
+        "name": nname,
+        "role": node.get("role", "worker"),
+        "model": model,
+        "mesh_ip": str(ip),
+        "prefix_len": prefix_len,
+        "endpoint": node.get("endpoint", f"<{nname.upper()}_LAN_IP>:{port}"),
+        "listen_port": port,
+        "public_key": node.get("public_key", f"<REPLACE_WITH_{nname.upper()}_WG_PUBKEY>"),
+        "metrics_port": int(node.get("metrics_port", 9100)),
+    }
+
+
 def validate_cluster(spec: dict[str, Any], repo_root: Path | None = None) -> list[dict[str, Any]]:
     if spec.get("schema") != 1:
         raise ValueError(f"Unsupported cluster schema: {spec.get('schema')!r}")
     name = spec.get("cluster_name", "")
-    if not isinstance(name, str) or not name or not all(c.isalnum() or c in "-_" for c in name):
+    if not _valid_name(name):
         raise ValueError(f"Invalid cluster_name: {name!r}")
 
     net = ipaddress.IPv4Network(spec["mesh_cidr"], strict=True)
@@ -43,7 +77,7 @@ def validate_cluster(spec: dict[str, Any], repo_root: Path | None = None) -> lis
 
     for idx, node in enumerate(nodes):
         nname = node.get("name", "")
-        if not isinstance(nname, str) or not nname or not all(c.isalnum() or c in "-_" for c in nname):
+        if not _valid_name(nname):
             raise ValueError(f"nodes[{idx}].name invalid: {nname!r}")
         if nname in seen_names:
             raise ValueError(f"Duplicate node name: {nname}")
@@ -56,32 +90,7 @@ def validate_cluster(spec: dict[str, Any], repo_root: Path | None = None) -> lis
             raise ValueError(f"Duplicate mesh_ip: {ip}")
         seen_ips.add(str(ip))
 
-        port = int(node.get("listen_port", 51820))
-        if not (1 <= port <= 65535):
-            raise ValueError(f"nodes[{idx}].listen_port out of range: {port}")
-
-        port_profile = node.get("port_profile")
-        model = node.get("model", "UNKNOWN")
-        if port_profile and repo_root is not None:
-            p = repo_root / port_profile
-            if not p.is_file():
-                raise ValueError(f"nodes[{idx}].port_profile not found: {port_profile}")
-            pdata = json.loads(p.read_text(encoding="utf-8"))
-            model = pdata["id"]["model"]
-
-        normalized.append(
-            {
-                "name": nname,
-                "role": node.get("role", "worker"),
-                "model": model,
-                "mesh_ip": str(ip),
-                "prefix_len": net.prefixlen,
-                "endpoint": node.get("endpoint", f"<{nname.upper()}_LAN_IP>:{port}"),
-                "listen_port": port,
-                "public_key": node.get("public_key", f"<REPLACE_WITH_{nname.upper()}_WG_PUBKEY>"),
-                "metrics_port": int(node.get("metrics_port", 9100)),
-            }
-        )
+        normalized.append(_normalize_node(node, idx, ip, net.prefixlen, repo_root))
 
     return normalized
 

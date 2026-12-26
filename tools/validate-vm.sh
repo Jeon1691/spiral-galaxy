@@ -7,7 +7,10 @@ RUN="evidence/run-$(date -u +%Y%m%dT%H%M%SZ)-vm-01"
 mkdir "$RUN"
 log="$PWD/$RUN/results.tsv"
 printf 'check\tresult\tdetail\n' >"$log"
-pass() { printf '%s\tPASS\t%s\n' "$1" "$2" | tee -a "$log"; }
+pass() {
+  local check="$1" detail="$2"
+  printf '%s\tPASS\t%s\n' "$check" "$detail" | tee -a "$log"
+}
 vm_up=0
 canary_pid=
 cleanup() {
@@ -44,7 +47,10 @@ stopped() {
   return 1
 }
 stop() { ./stop-vm.sh || true; stopped; }
-sum_file() { shasum -a 256 "$1" | awk '{print $1}'; }
+sum_file() {
+  local file="$1"
+  shasum -a 256 -- "$file" | awk '{print $1}'
+}
 sum_text() { shasum -a 256 | awk '{print $1}'; }
 served_sum() {
   ./ssh-vm.sh 'python3 -c "import urllib.request,sys; sys.stdout.buffer.write(urllib.request.urlopen(\"http://127.0.0.1:8080/status.json\",timeout=3).read())"' | sum_text
@@ -150,5 +156,5 @@ pass power_cycles '3/3 full QEMU poweroff and restart; SSH, bytes and HTTP persi
 stop
 pass closed 'VM powered off and host SSH listener closed'
 rm -f "$RUN/canary-port"
-(cd "$RUN"; shasum -a 256 *.txt *.tsv >SHA256SUMS; shasum -a 256 -c SHA256SUMS)
+(cd "$RUN"; shasum -a 256 -- *.txt *.tsv >SHA256SUMS; shasum -a 256 -c SHA256SUMS)
 printf 'Evidence: %s\n' "$RUN"

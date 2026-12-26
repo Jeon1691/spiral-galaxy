@@ -16,6 +16,24 @@ EXAMPLE_SPEC = ROOT / "profiles/ran-5g/topology.example.json"
 
 
 class Ran5gLabTests(unittest.TestCase):
+    def test_dns_default_and_override_are_validated(self):
+        spec = json.loads(EXAMPLE_SPEC.read_text(encoding="utf-8"))
+        core = spec["core"]
+        default = core.pop("ue_dns_ip")
+        self.assertEqual(validate_5g_spec(spec)["core"]["ue_dns_ip"], default)
+        core["ue_dns_ip"] = core["ue_gateway_ip"]
+        self.assertEqual(validate_5g_spec(spec)["core"]["ue_dns_ip"], core["ue_gateway_ip"])
+        core["ue_dns_ip"] = "invalid"
+        with self.assertRaises(ValueError):
+            validate_5g_spec(spec)
+
+    def test_rejects_non_ascii_imsi_digits(self):
+        spec = json.loads(EXAMPLE_SPEC.read_text(encoding="utf-8"))
+        subscriber = spec["subscribers"][0]
+        subscriber["imsi"] = subscriber["imsi"][:-1] + "\u0661"
+        with self.assertRaisesRegex(ValueError, "imsi"):
+            validate_5g_spec(spec)
+
     def test_generates_complete_open5gs_srsran_baseband_bundle_and_valid_shell_scripts(self):
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "lab-out"

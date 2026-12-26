@@ -20,7 +20,11 @@ class SiteAndReleaseInfraTests(unittest.TestCase):
         self.assertIn('popover="auto"', html)
         self.assertIn('role="tablist"', html)
         self.assertIn('hidden="until-found"', html)
-        self.assertIn('role="region"', html)
+        self.assertIn('<fieldset class="filter-bar" aria-label="Filter devices by verification status">', html)
+        captions = re.findall(r'<section aria-labelledby="([^"]+)" class="table-wrapper">', html)
+        self.assertCountEqual(captions, ["device-table-caption", "cluster-caption", "bench-caption"])
+        for caption in captions:
+            self.assertIn(f'<caption id="{caption}">', html)
         self.assertIn("spiral-galaxy.develicit.dev", html)
 
         self.assertIn("color-scheme: light dark;", css)
