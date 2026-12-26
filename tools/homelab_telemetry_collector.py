@@ -306,11 +306,10 @@ def _outage_recoveries(rows: list[dict[str, Any]]) -> int:
         # or establish that the workloads returned.
         if row.get("services_up") is None or row.get("containers_up") is None:
             continue
-        if waiting:
-            if any(row[k] < baseline[k] for k in ("services_up", "containers_up", "wg_peers")):
-                continue
-            count += 1
-            waiting = False
+        if waiting and any(row[k] < baseline[k] for k in ("services_up", "containers_up", "wg_peers")):
+            continue
+        count += int(waiting)
+        waiting = False
         baseline = row
     return count
 
@@ -408,6 +407,12 @@ def format_tsv_row(s: dict[str, Any]) -> str:
     )
 
 
+def _sleep_until(deadline: float) -> None:
+    remaining = deadline - time.monotonic()
+    if remaining > 0:
+        time.sleep(remaining)
+
+
 def run_collector(
     nodes: list[tuple[str, str]],
     out_dir: Path,
@@ -456,9 +461,7 @@ def run_collector(
                 with tsv_p.open("a", encoding="utf-8") as tf:
                     tf.write(format_tsv_row(row))
             if idx + 1 < samples:
-                remaining = started + interval_s - time.monotonic()
-                if remaining > 0:
-                    time.sleep(remaining)
+                _sleep_until(started + interval_s)
 
     # Each phone has its own cadence. A slow SSH probe only delays that phone.
     with ThreadPoolExecutor(max_workers=min(32, len(nodes))) as pool:

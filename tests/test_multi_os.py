@@ -246,7 +246,7 @@ class MultiOsRootfsTests(unittest.TestCase):
                     text=True,
                 )
                 self.assertEqual(r.returncode, 0, f"OTA confirm failed for {token}: {r.stderr}")
-                self.assertEqual(f"CONFIRMED_OK confirm {state} {trial}", r.stdout.strip())
+                self.assertEqual(r.stdout.strip(), f"CONFIRMED_OK confirm {state} {trial}")
 
 
 if __name__ == "__main__":

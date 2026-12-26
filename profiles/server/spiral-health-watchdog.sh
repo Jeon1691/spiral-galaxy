@@ -20,9 +20,14 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-case "$WARN_PCT" in ''|*[!0-9]*) exit 64 ;; esac
-case "$TRIM_LINES" in ''|*[!0-9]*) exit 64 ;; esac
-[ "$WARN_PCT" -le 100 ] && [ "$TRIM_LINES" -gt 0 ] || exit 64
+case "$WARN_PCT" in
+  ''|*[!0-9]*) exit 64 ;;
+  *) [ "$WARN_PCT" -le 100 ] || exit 64 ;;
+esac
+case "$TRIM_LINES" in
+  ''|*[!0-9]*) exit 64 ;;
+  *) [ "$TRIM_LINES" -gt 0 ] || exit 64 ;;
+esac
 
 # The server sees persist-root as / and has a private writable /run.
 if [ -z "$STATE_MOUNT" ] && grep -qx DISK_OVERLAY /run/spiral-diag/boot-mode 2>/dev/null; then

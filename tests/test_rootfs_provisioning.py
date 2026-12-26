@@ -29,6 +29,7 @@ class RootfsProvisioningTests(unittest.TestCase):
         self.bin = self.work / "bin"
         self.bin.mkdir()
         self.env = {"PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
+                    "TMPDIR": tempfile.gettempdir(),
                     "PYTHONDONTWRITEBYTECODE": "1"}
 
     def stub(self, name, body):
@@ -142,6 +143,66 @@ printf complete > "$image"
                         self.assertNotIn("_ROOTFS_BUILT", result.stdout)
                     self.assertFalse(list(self.work.glob("*.tmp.*")))
 
+    def test_standalone_signing_restricts_paths_and_allows_explicit_private_volume(self):
+        generate_rootfs_bundle("debian-12", self.work)
+        helper = self.work / "provision_rootfs.py"
+        private = self.work / "signing volume"
+        inputs = private / "input"
+        inputs.mkdir(parents=True)
+        keys = init_keys(private / "keys")
+        key = Path(keys["private_key"])
+        self.stub("dropbearkey", "echo 'ssh-ed25519 fixture'")
+        provision.write_private(inputs / "wifi", b"00\n" + b"a" * 64 + b"\n")
+        provision.write_private(inputs / "ssh-host", b"test-only")
+        # Limit default roots to a separate directory, as on a mounted signing volume.
+        cwd = self.work / "builder"
+        cwd.mkdir()
+        env = dict(self.env, HOME=str(cwd), TMPDIR=str(cwd))
+
+        def sign(out, *, allowed="", signing_key=key, source=inputs):
+            return subprocess.run(
+                [sys.executable, helper, "sign", "--key", signing_key, "--input-dir", source,
+                 "--out", out, "--generation", "1"],
+                env=dict(env, SPIRAL_ALLOWED_ROOTS=allowed), cwd=cwd, capture_output=True, text=True,
+            )
+
+        output = private / "profiles" / "new"
+        alias = private / "alias"
+        alias.symlink_to(inputs)
+        linked_key = private / "key-link"
+        linked_key.symlink_to(key)
+        for path, kwargs in [
+            (output, {}),
+            (output, {"allowed": "/"}),
+            (alias / "new", {"allowed": str(private)}),
+            (private / "input/../new", {"allowed": str(private)}),
+            (output, {"allowed": str(private), "signing_key": linked_key}),
+            (output, {"allowed": str(private), "signing_key": inputs}),
+            (output, {"allowed": str(private), "source": alias}),
+        ]:
+            with self.subTest(path=path, kwargs=kwargs):
+                proc = sign(path, **kwargs)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertFalse(path.exists())
+        self.assertFalse(output.parent.exists())
+        result = sign(output, allowed=str(private))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((output / "wifi.signed").is_file())
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
+        self.assertNotEqual(sign(output, allowed=str(private)).returncode, 0)
+
+    def test_key_path_is_not_passed_to_openssl_as_an_argument(self):
+        keys = init_keys(self.work / "keys")
+        key = Path(keys["private_key"]).rename(self.work / "-signing key.pem")
+        with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+            signature = provision.openssl_header(b"fixture", key)
+            provision.openssl_header(b"fixture", Path(keys["public_der"]), signature)
+        for call, path in zip(run.call_args_list, (key, Path(keys["public_der"])), strict=True):
+            argv = call.args[0]
+            self.assertTrue(Path(argv[0]).is_absolute())
+            self.assertNotIn(str(path), [str(arg) for arg in argv])
+            self.assertEqual(call.kwargs["stdin"].name, str(path.resolve()))
+
     def test_signed_profiles_match_device_verifiers_and_state_plan(self):
         keys = init_keys(self.work / "keys")
         plan = build_plan(ROOT / "devices/samsung/sm-g991n/port.json", self.work / "plan",
@@ -199,20 +260,26 @@ printf complete > "$image"
         conf.write_text(raw_conf.replace("OTA_SLOT_B_OFFSET='9663676416'", "OTA_SLOT_B_OFFSET='8589934592'"))
         with self.assertRaisesRegex(ValueError, "overlap"):
             provision.persistence_plan(conf, 768)
+        conf.write_text(raw_conf.replace("1073741824", "1٠73741824"))
+        with self.assertRaisesRegex(ValueError, "invalid SPIRAL_STATE_OFFSET"):
+            provision.persistence_plan(conf, 768)
+        conf.write_text(raw_conf + "SPIRAL_STATE_LENGTH='1'\n")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            provision.persistence_plan(conf, 768)
         conf.write_text(raw_conf)
         # Emulate mapped root for only the staged files, leaving host ownership unchanged.
         lstat = Path.lstat
+        staged = root.resolve() / "etc/spiral"
 
         def mapped_stat(path):
             info = lstat(path)
-            if path.parent == root / "etc/spiral":
+            if path.parent == staged:
                 return os.stat_result((*info[:4], 0, *info[5:]))
             return info
 
         with patch.dict(os.environ, {**self.env, **env}), patch.object(os, "geteuid", return_value=0), \
                 patch.object(Path, "lstat", mapped_stat):
             self.assertEqual(provision.prepare(root, 768), "provisioned")
-        staged = root / "etc/spiral"
         self.assertEqual((staged / "persistence.plan").read_text(),
                          "SPIRAL_STATE_V1 MODEL=SM-G991N OFFSET=1073741824 LENGTH=8589934592 "
                          f"UUID={keys['state_uuid']}\n")

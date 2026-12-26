@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import uuid
 from pathlib import Path
+from typing import BinaryIO
 
 
 # Mirrors verifiers/verify-{wifi,hostkey}-profile.c.
@@ -22,13 +23,45 @@ PROFILES = {"wifi": (b"SPGWIFI1", 130), "ssh-host": (b"SPGSSH01", 256)}
 INPUTS = ("SPIRAL_DEVICE_CONF", "SPIRAL_PROVISION_DIR", "SPIRAL_RELEASE_PUB")
 
 
+def local_path(path: Path) -> Path:
+    """Mirror the host path guard for standalone bundles, rejecting links below trusted roots."""
+    if ".." in path.parts:
+        raise ValueError("Parent traversal is not allowed in provisioning paths")
+    roots = [Path.cwd(), Path.home(), Path(tempfile.gettempdir())]
+    extra = os.environ.get("SPIRAL_ALLOWED_ROOTS", "")
+    roots.extend(Path(p.strip()) for p in extra.split(os.pathsep) if p.strip())
+    absolute = path.absolute()
+    # Compare canonical roots so platform aliases such as macOS /var still work.
+    for root in roots:
+        base = root.resolve()
+        if base == base.parent:
+            continue
+        candidate = base / absolute.relative_to(root) if absolute.is_relative_to(root) else absolute
+        if not candidate.is_relative_to(base):
+            continue
+        resolved = candidate.resolve()
+        if resolved != candidate:
+            raise ValueError("Symlinks are not allowed in provisioning paths")
+        return resolved
+    raise ValueError("Path outside work, home, temporary or SPIRAL_ALLOWED_ROOTS directories")
+
+
+def open_regular(path: Path) -> BinaryIO:
+    path = local_path(path)
+    if not path.is_file():
+        raise ValueError(f"{path.name} must be a regular file")
+    return open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW))
+
+
 def read_private(path: Path, limit: int) -> bytes:
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
-        raise ValueError(f"{path.name} must be a regular file with mode 0600")
-    if not 0 < info.st_size <= limit:
-        raise ValueError(f"Invalid {path.name} size")
-    return path.read_bytes()
+    with open_regular(path) as file:
+        info = os.fstat(file.fileno())
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            raise ValueError(f"{path.name} must be a regular file with mode 0600")
+        data = file.read(limit + 1)
+        if not 0 < len(data) <= limit:
+            raise ValueError(f"Invalid {path.name} size")
+        return data
 
 
 def write_private(path: Path, data: bytes) -> None:
@@ -50,17 +83,19 @@ def check_payload(name: str, payload: bytes) -> None:
 
 
 def openssl_header(header: bytes, key: Path, signature: bytes | None = None) -> bytes:
-    openssl = shutil.which("/opt/homebrew/opt/openssl@3/bin/openssl") or "openssl"
-    with tempfile.TemporaryDirectory() as td:
-        message, sigfile = Path(td) / "header", Path(td) / "sig"
-        message.write_bytes(header)
-        cmd = [openssl, "pkeyutl", "-rawin", "-inkey", key, "-in", message]
+    openssl = shutil.which("/opt/homebrew/opt/openssl@3/bin/openssl") or shutil.which("openssl")
+    if not openssl:
+        raise ValueError("OpenSSL is required for profile signing and verification")
+    with open_regular(key) as key_file, tempfile.TemporaryDirectory() as td:
+        # Ed25519 needs a seekable message. Only fixed filenames reach pkeyutl.
+        (Path(td) / "header").write_bytes(header)
+        cmd = [Path(openssl).resolve(), "pkeyutl", "-rawin", "-inkey", "/dev/stdin", "-in", "header"]
         if signature is None:
             cmd += ["-sign"]
         else:
-            sigfile.write_bytes(signature)
-            cmd += ["-verify", "-pubin", "-keyform", "DER", "-sigfile", sigfile]
-        result = subprocess.run(cmd, capture_output=True)
+            (Path(td) / "sig").write_bytes(signature)
+            cmd += ["-verify", "-pubin", "-keyform", "DER", "-sigfile", "sig"]
+        result = subprocess.run(cmd, cwd=td, stdin=key_file, capture_output=True)
         if result.returncode or (signature is None and len(result.stdout) != 64):
             raise ValueError("Profile signing or verification failed")
         return result.stdout
@@ -69,6 +104,7 @@ def openssl_header(header: bytes, key: Path, signature: bytes | None = None) -> 
 def sign_profiles(source: Path, out: Path, key: Path, generation: int) -> None:
     if not 1 <= generation <= 999999999:
         raise ValueError("Generation must be in 1..999999999")
+    out = local_path(out)
     signed = {}
     for name, (magic, limit) in PROFILES.items():
         payload = read_private(source / name, limit)
@@ -103,20 +139,27 @@ def verified_profiles(source: Path, pub: Path) -> dict[str, bytes]:
     return files
 
 
-def persistence_plan(conf: Path, size_mib: int) -> bytes:
+def device_settings(conf: Path) -> dict[str, str]:
     # Parse the generated config as data, never source it on the build host.
     values = {}
-    for line in conf.read_text(encoding="utf-8").splitlines():
+    with open_regular(conf) as file:
+        lines = file.read().decode("utf-8").splitlines()
+    for line in lines:
         if not line or line.startswith("#"):
             continue
         match = re.fullmatch(r"SPIRAL_([A-Z0-9_]+)='([^']*)'", line)
         if not match or match[1] in values:
             raise ValueError("Malformed or duplicate device setting")
         values[match[1]] = match[2]
+    return values
+
+
+def persistence_plan(conf: Path, size_mib: int) -> bytes:
+    values = device_settings(conf)
 
     def number(name: str) -> int:
         value = values.get(name, "")
-        if not re.fullmatch(r"[1-9][0-9]{0,19}", value):
+        if not re.fullmatch(r"[1-9]\d{0,19}", value, re.ASCII):
             raise ValueError(f"Missing or invalid SPIRAL_{name}")
         return int(value)
 
@@ -144,6 +187,7 @@ def persistence_plan(conf: Path, size_mib: int) -> bytes:
 
 
 def check_dnf_release(root: Path, distro: str, version: str) -> None:
+    root = local_path(root)
     release = root / "etc/os-release"
     if release.is_symlink() or not release.exists():
         release = root / "usr/lib/os-release"
@@ -154,13 +198,14 @@ def check_dnf_release(root: Path, distro: str, version: str) -> None:
         key, _, value = line.partition("=")
         fields[key] = value.strip("\"'")
     actual = fields.get("VERSION_ID", "")
-    if fields.get("ID") != distro or not re.fullmatch(re.escape(version) + r"(?:\.[0-9]+)*", actual):
+    if fields.get("ID") != distro or not re.fullmatch(re.escape(version) + r"(?:\.\d+)*", actual, re.ASCII):
         raise ValueError(f"DNF rootfs does not match {distro} {version}")
 
 
 def prepare(root: Path, size_mib: int) -> str:
+    root = local_path(root)
     dest = root / "etc/spiral"
-    if root.is_symlink() or (root / "etc").is_symlink() or dest.is_symlink():
+    if (root / "etc").is_symlink() or dest.is_symlink():
         raise ValueError("Expected a regular rootfs configuration directory")
     for name in ("wifi.signed", "ssh-host.signed", "persistence.plan"):
         if (dest / name).is_symlink() or (dest / name).exists():

@@ -216,13 +216,13 @@ def verify_gpt_disk(disk_path: Path, geom: dict[str, Any]) -> dict[str, Any]:
         if mbr[510:512] != b"\x55\xAA" or mbr[450] != 0xEE:
             raise ValueError("Invalid protective MBR")
 
-        for label, lba in (("primary", 1), ("backup", total_lba - 1)):
+        tables = []
+        for label, lba, expected_entries in (("primary", 1, 2), ("backup", total_lba - 1, backup_entries_lba)):
             f.seek(lba * lbs)
             hdr = f.read(92)
             sig, rev, hdr_sz, hdr_crc, _rsv, cur, _bak, _first_u, _last_u, _guid, ent_lba, num_e, ent_sz, ent_crc = (
                 struct.unpack("<8sIIIIQQQQ16sQIII", hdr)
             )
-            expected_entries = 2 if label == "primary" else backup_entries_lba
             if (sig, rev, hdr_sz, num_e, ent_sz, cur, ent_lba) != (b"EFI PART", 0x00010000, 92, 128, 128, lba, expected_entries):
                 raise ValueError(f"{label} GPT header geometry mismatch")
             zeroed = hdr[:16] + b"\x00\x00\x00\x00" + hdr[20:]
@@ -233,10 +233,11 @@ def verify_gpt_disk(disk_path: Path, geom: dict[str, Any]) -> dict[str, Any]:
             ent_bytes = f.read(128 * 128)
             if len(ent_bytes) != num_e * ent_sz or (zlib.crc32(ent_bytes) & 0xFFFFFFFF) != ent_crc:
                 raise ValueError(f"{label} GPT entries CRC mismatch")
-            if label == "primary":
-                entries = ent_bytes
-            elif ent_bytes != entries:
-                raise ValueError("Primary and backup GPT entries differ")
+            tables.append(ent_bytes)
+
+        entries, backup_entries = tables
+        if entries != backup_entries:
+            raise ValueError("Primary and backup GPT entries differ")
 
         slot = geom["partition_index"] - 1
         raw_entry = entries[slot * 128 : (slot + 1) * 128]
@@ -466,7 +467,7 @@ def run_live_qemu(
 
     profile = json.loads(safe_port.read_text(encoding="utf-8"))
     geom = validate_port_geometry(profile)
-    if not re.fullmatch(r"/dev/vda[1-9][0-9]*", geom["device_node"]):
+    if not re.fullmatch(r"/dev/vda[1-9]\d*", geom["device_node"], re.ASCII):
         raise ValueError("Live QEMU checks require a virtual /dev/vda partition profile")
     if safe_rootfs and (not safe_rootfs.is_file() or safe_rootfs.stat().st_size != geom["sealed_root_bytes"]):
         raise ValueError("--rootfs must match sealed_root_bytes exactly")

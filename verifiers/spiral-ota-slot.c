@@ -53,7 +53,8 @@ struct ota_state {
 static int lock_state(const char *path)
 {
 	char buf[PATH_MAX];
-	struct stat dir, inherited;
+	struct stat dir;
+	struct stat inherited;
 	int fd;
 
 	if (snprintf(buf, sizeof(buf), "%s", path) >= (int)sizeof(buf))
@@ -93,8 +94,12 @@ static bool parse_u64(const char *s, uint64_t *out)
 	char *end = NULL;
 	unsigned long long v;
 
-	if (!s || !*s || s[strspn(s, "0123456789")])
+	if (!s || !*s)
 		return false;
+	for (const char *p = s; *p; ++p) {
+		if (*p < '0' || *p > '9')
+			return false;
+	}
 	errno = 0;
 	v = strtoull(s, &end, 10);
 	if (errno != 0 || !end || *end != '\0')
@@ -103,25 +108,48 @@ static bool parse_u64(const char *s, uint64_t *out)
 	return true;
 }
 
-static int load_state(const char *path, struct ota_state *st)
+static bool parse_field(const char *key, const char *value, struct ota_state *st,
+			unsigned int *fields)
 {
-	FILE *f;
+	unsigned int field;
+	uint64_t num;
+	bool valid;
+
+	if (!strcmp(key, "ACTIVE_SLOT")) {
+		field = 1;
+		valid = parse_slot(value, &st->active, false);
+	} else if (!strcmp(key, "PENDING_SLOT")) {
+		field = 2;
+		valid = parse_slot(value, &st->pending, true);
+	} else if (!strcmp(key, "TRIAL_LEFT")) {
+		field = 4;
+		valid = parse_u64(value, &num) && num <= 3;
+		if (valid)
+			st->trial = (unsigned int)num;
+	} else if (!strcmp(key, "GENERATION")) {
+		field = 8;
+		valid = parse_u64(value, &st->generation);
+	} else if (!strcmp(key, "PENDING_GENERATION")) {
+		field = 16;
+		valid = parse_u64(value, &st->pending_gen);
+	} else if (!strcmp(key, "TRIAL_SELECTED")) {
+		field = 32;
+		valid = parse_u64(value, &num) && num <= 1;
+		if (valid)
+			st->selected = num == 1;
+	} else {
+		return false;
+	}
+	if (!valid || (*fields & field))
+		return false;
+	*fields |= field;
+	return true;
+}
+
+static bool parse_state(FILE *f, struct ota_state *st)
+{
 	char line[256];
 	unsigned int fields = 0;
-
-	st->active = 'a';
-	st->pending = 0;
-	st->trial = 0;
-	st->generation = 1;
-	st->pending_gen = 0;
-	st->selected = false;
-
-	f = fopen(path, "r");
-	if (!f) {
-		if (errno == ENOENT)
-			return 0;
-		return -1;
-	}
 
 	while (fgets(line, sizeof(line), f)) {
 		size_t n = strlen(line);
@@ -132,64 +160,39 @@ static int load_state(const char *path, struct ota_state *st)
 		if (n == 0 || line[0] == '#')
 			continue;
 		eq = strchr(line, '=');
-		if (!eq) {
-			fclose(f);
-			return -1;
-		}
+		if (!eq)
+			return false;
 		*eq = '\0';
-		const char *k = line;
-		const char *v = eq + 1;
-		uint64_t num = 0;
-
-		unsigned int field;
-		if (!strcmp(k, "ACTIVE_SLOT")) {
-			field = 1;
-			if (!parse_slot(v, &st->active, false))
-				goto invalid;
-		} else if (!strcmp(k, "PENDING_SLOT")) {
-			field = 2;
-			if (!parse_slot(v, &st->pending, true))
-				goto invalid;
-		} else if (!strcmp(k, "TRIAL_LEFT")) {
-			field = 4;
-			if (!parse_u64(v, &num) || num > 3)
-				goto invalid;
-			st->trial = (unsigned int)num;
-		} else if (!strcmp(k, "GENERATION")) {
-			field = 8;
-			if (!parse_u64(v, &st->generation))
-				goto invalid;
-		} else if (!strcmp(k, "PENDING_GENERATION")) {
-			field = 16;
-			if (!parse_u64(v, &st->pending_gen))
-				goto invalid;
-		} else if (!strcmp(k, "TRIAL_SELECTED")) {
-			field = 32;
-			if (!parse_u64(v, &num) || num > 1)
-				goto invalid;
-			st->selected = num == 1;
-		} else {
-			goto invalid;
-		}
-		if (fields & field)
-			goto invalid;
-		fields |= field;
+		if (!parse_field(line, eq + 1, st, &fields))
+			return false;
 	}
 
 	/* Existing state must be complete. Only a missing file defaults to A. */
 	if (ferror(f) || (fields & 31) != 31 || st->generation == 0)
-		goto invalid;
-	if (st->pending) {
-		if (st->pending != 'b' || st->active != 'a' || st->pending_gen <= st->generation)
-			goto invalid;
-	} else if (st->trial || st->pending_gen || st->selected) {
-		goto invalid;
-	}
+		return false;
+	if (st->pending)
+		return st->pending == 'b' && st->active == 'a' && st->pending_gen > st->generation;
+	return !st->trial && !st->pending_gen && !st->selected;
+}
+
+static int load_state(const char *path, struct ota_state *st)
+{
+	FILE *f;
+	bool valid;
+
+	st->active = 'a';
+	st->pending = 0;
+	st->trial = 0;
+	st->generation = 1;
+	st->pending_gen = 0;
+	st->selected = false;
+
+	f = fopen(path, "r");
+	if (!f)
+		return errno == ENOENT ? 0 : -1;
+	valid = parse_state(f, st);
 	fclose(f);
-	return 0;
-invalid:
-	fclose(f);
-	return -1;
+	return valid ? 0 : -1;
 }
 
 static int save_state_atomic(int dirfd, const char *path, const struct ota_state *st)
@@ -198,6 +201,8 @@ static int save_state_atomic(int dirfd, const char *path, const struct ota_state
 	int fd;
 	FILE *f;
 
+	if (dirfd < 0)
+		return -1;
 	if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
 		return -1;
 
@@ -275,9 +280,12 @@ int main(int argc, char **argv)
 	const char *cmd = argv[1];
 	const char *path = argv[2];
 
-	if (strcmp(cmd, "status") && (dirfd = lock_state(path)) < 0) {
-		fprintf(stderr, "OTA_STATE_LOCK_UNAVAILABLE\n");
-		return 75;
+	if (strcmp(cmd, "status")) {
+		dirfd = lock_state(path);
+		if (dirfd < 0) {
+			fprintf(stderr, "OTA_STATE_LOCK_UNAVAILABLE\n");
+			return 75;
+		}
 	}
 	if (load_state(path, &st) != 0) {
 		fprintf(stderr, "OTA_STATE_CORRUPT_OR_UNREADABLE\n");
