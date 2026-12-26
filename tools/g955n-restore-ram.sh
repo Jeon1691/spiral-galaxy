@@ -25,10 +25,13 @@ case "$stage" in
  ROOTFS_READY_RAM*|ROOTFS_UNPACKING_RAM) ;;
  *) echo 'Debian has an unexpected state; no update sent.' >&2; exit 3 ;;
 esac
-for i in $(seq 1 45); do
+for _ in $(seq 1 45); do
  stage=$(p rootfs-state)
- case "$stage" in ROOTFS_READY_RAM*) break;; ROOTFS_FAILED*) printf '%s\n' "$stage" >&2; exit 4;; esac
- sleep 2
+ case "$stage" in
+   ROOTFS_READY_RAM*) break ;;
+   ROOTFS_FAILED*) printf '%s\n' "$stage" >&2; exit 4 ;;
+   *) sleep 2 ;;
+ esac
 done
 [[ "$stage" == 'ROOTFS_READY_RAM APT_OK DPKG_AUDIT_OK' ]]
 case "$version" in
@@ -37,10 +40,13 @@ case "$version" in
  RELEASE_ACTIVE_RAM*) done_restore EXISTING_NEWER_RAM_RELEASE_NOT_REPLACED; exit 0 ;;
  *) echo 'Unexpected release state; no signed update sent.' >&2; exit 5 ;;
 esac
-for i in $(seq 1 45); do
+for _ in $(seq 1 45); do
  version=$(p release-status)
- case "$version" in RELEASE_ACTIVE_RAM*) break;; RELEASE_REJECTED*) printf '%s\n' "$version" >&2; exit 6;; esac
- sleep 2
+ case "$version" in
+   RELEASE_ACTIVE_RAM*) break ;;
+   RELEASE_REJECTED*) printf '%s\n' "$version" >&2; exit 6 ;;
+   *) sleep 2 ;;
+ esac
 done
 [[ "$version" == 'RELEASE_ACTIVE_RAM 1' ]]
 done_restore RAM_RESTORE_USB_COMPLETE

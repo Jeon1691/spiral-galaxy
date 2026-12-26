@@ -126,15 +126,15 @@
             <h2 id="devices-heading">Declarative Multi-Device Support Matrix</h2>
             <p class="section-sub">Maturity levels are strictly evidence-gated (<code>catalog-only</code> → <code>external-report</code> → <code>vm-verified</code> → <code>hardware-verified</code>). Unverified models always fail closed.</p>
           </div>
-          <div class="filter-bar" role="group" aria-label="Filter devices by verification status">
+          <fieldset class="filter-bar" aria-label="Filter devices by verification status">
             <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All (8)</button>
             <button type="button" class="filter-btn" data-filter="hardware-verified" aria-pressed="false">Hardware Verified (4)</button>
             <button type="button" class="filter-btn" data-filter="vm-verified" aria-pressed="false">VM Verified (1)</button>
             <button type="button" class="filter-btn" data-filter="other" aria-pressed="false">Draft / Hold (3)</button>
-          </div>
+          </fieldset>
         </div>
 
-        <div role="region" aria-labelledby="device-table-caption" class="table-wrapper">
+        <section aria-labelledby="device-table-caption" class="table-wrapper">
           <table class="data-table device-table">
             <caption id="device-table-caption">SpiralGalaxy registered ARM64 device ports and qualification status</caption>
             <thead>
@@ -214,7 +214,7 @@
               </tr>
             </tbody>
           </table>
-        </div>
+        </section>
       </div>
     </section>
 
@@ -235,7 +235,7 @@
             <div role="tabpanel" aria-labelledby="tab-cluster" tabindex="0">
               <div class="panel-body">
                 <p>Three physical smartphones spanning Exynos 8895, Exynos 2100, and Snapdragon 865 form a full-mesh encrypted WireGuard <code>wg0</code> cluster with symmetric Caddy <code>:8089/cluster</code> Podman OCI load balancing, live Prometheus federation, and verified power/Wi-Fi outage auto-heal:</p>
-                <div role="region" aria-labelledby="cluster-caption" class="table-wrapper">
+                <section aria-labelledby="cluster-caption" class="table-wrapper">
                   <table class="data-table cluster-table">
                     <caption id="cluster-caption">Physical 3-phone SpiralGalaxy self-healing cluster nodes and verified outage recovery</caption>
                     <thead>
@@ -271,7 +271,7 @@
                       </tr>
                     </tbody>
                   </table>
-                </div>
+                </section>
                 <p class="panel-note">
                   The report records matching canary hashes. Sampling covers the observed requests and files only.
                   <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/HOMELAB-RESILIENCE-REPORT-20261226.md" rel="noopener">Full 3-Phone Resilience Report →</a>
@@ -282,7 +282,7 @@
             <div role="tabpanel" aria-labelledby="tab-bench" hidden="until-found">
               <div class="panel-body">
                 <p>Sustained ARMv8 SHA-256 hashing across 1, 4, and 8 cores (4× Exynos M2 + 4× Cortex-A53) with all 6 server services running and <code>spiral-battery-guard</code> enforcing <code>MAX77865 CHG_CNFG_00 = 0x14</code>:</p>
-                <div role="region" aria-labelledby="bench-caption" class="table-wrapper">
+                <section aria-labelledby="bench-caption" class="table-wrapper">
                   <table class="data-table bench-table">
                     <caption id="bench-caption">Galaxy S8+ 9-channel TMU thermal and SHA-256 scaling benchmark</caption>
                     <thead>
@@ -344,7 +344,7 @@
                       </tr>
                     </tbody>
                   </table>
-                </div>
+                </section>
                 <p class="panel-note">
                   Live hardware hysteresis check: toggling <code>max77865-wired/charging_enabled</code> transitioned <code>0x14 (0.00 mA, 4.307 V)</code> → <code>0x15 (+313.75 mA, Charging, 4.349 V)</code> → <code>0x14 (0.00 mA, 4.311 V)</code> cleanly without dropping USB wall power.
                   <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/G955N-POWER-THERMAL-BENCHMARK-20261225.md" rel="noopener">Full benchmark report →</a>

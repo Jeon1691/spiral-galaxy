@@ -58,10 +58,15 @@ static int g955n_tmu_get_temperature(struct g955n_tmu *tmu, unsigned int channel
 	const struct g955n_tmu_channel *input = &g955n_channels[channel];
 	void __iomem *base = tmu->base[input->block];
 	unsigned int sensor = input->sensor;
-	unsigned int offset, shift;
-	u32 control, trim;
+	unsigned int offset;
+	unsigned int shift;
+	u32 control;
+	u32 trim;
 	bool two_point;
-	int code, trim25, trim85, temperature;
+	int code;
+	int trim25;
+	int trim85;
+	int temperature;
 
 	control = readl(base + TMU_CONTROL);
 	if (!(control & TMU_CORE_EN) || control == U32_MAX)
@@ -90,7 +95,8 @@ static int g955n_tmu_get_temperature(struct g955n_tmu *tmu, unsigned int channel
 static int g955n_tmu_read(struct device *dev, enum hwmon_sensor_types type,
 			  u32 attr, int channel, long *value)
 {
-	int temperature, ret;
+	int temperature;
+	int ret;
 
 	ret = g955n_tmu_get_temperature(dev_get_drvdata(dev), channel,
 					&temperature);
@@ -129,7 +135,9 @@ static const struct hwmon_chip_info g955n_tmu_chip = {
 static int g955n_tmu_big_temperature(struct thermal_zone_device *zone, int *value)
 {
 	struct g955n_tmu *tmu = thermal_zone_device_priv(zone);
-	int highest = 0, temperature, ret;
+	int highest = 0;
+	int temperature;
+	int ret;
 	unsigned int channel;
 
 	for (channel = 0; channel < ARRAY_SIZE(g955n_channels); channel++) {

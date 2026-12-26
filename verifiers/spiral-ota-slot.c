@@ -195,6 +195,15 @@ static int load_state(const char *path, struct ota_state *st)
 	return valid ? 0 : -1;
 }
 
+static const char *pending_slot(char slot)
+{
+	if (slot == 'a')
+		return "a";
+	if (slot == 'b')
+		return "b";
+	return "none";
+}
+
 static int save_state_atomic(int dirfd, const char *path, const struct ota_state *st)
 {
 	char tmp[PATH_MAX];
@@ -225,7 +234,7 @@ static int save_state_atomic(int dirfd, const char *path, const struct ota_state
 		    "PENDING_GENERATION=%" PRIu64 "\n"
 		    "TRIAL_SELECTED=%d\n",
 		    st->active,
-		    st->pending == 'a' ? "a" : (st->pending == 'b' ? "b" : "none"),
+		    pending_slot(st->pending),
 		    st->trial,
 		    st->generation,
 		    st->pending_gen, st->selected) < 0 ||
@@ -249,7 +258,7 @@ static void print_status(const struct ota_state *st)
 {
 	printf("ACTIVE_SLOT=%c PENDING_SLOT=%s TRIAL_LEFT=%u GENERATION=%" PRIu64 " PENDING_GENERATION=%" PRIu64 "\n",
 	       st->active,
-	       st->pending == 'a' ? "a" : (st->pending == 'b' ? "b" : "none"),
+	       pending_slot(st->pending),
 	       st->trial,
 	       st->generation,
 	       st->pending_gen);
@@ -261,10 +270,121 @@ static void trial_line(char *buf, size_t size, const struct ota_state *st)
 		 st->pending, st->trial, st->active, st->pending_gen);
 }
 
+static int select_slot(int dirfd, const char *path, struct ota_state *st)
+{
+	char trial[128];
+
+	if (st->pending != 0 && st->trial > 0) {
+		st->trial--;
+		st->selected = true;
+		if (save_state_atomic(dirfd, path, st) != 0) {
+			fprintf(stderr, "OTA_STATE_WRITE_FAILED\n");
+			return 74;
+		}
+		trial_line(trial, sizeof(trial), st);
+		puts(trial);
+		return 0;
+	}
+	if (st->pending != 0 && st->trial == 0) {
+		/* Exhausted unconfirmed trials -> automatic rollback to known-good ACTIVE_SLOT */
+		st->pending = 0;
+		st->pending_gen = 0;
+		st->selected = false;
+		if (save_state_atomic(dirfd, path, st) != 0) {
+			fprintf(stderr, "OTA_STATE_WRITE_FAILED\n");
+			return 74;
+		}
+		printf("SLOT=%c MODE=ROLLBACK_TO_ACTIVE TRIAL_LEFT=0 ACTIVE=%c GENERATION=%" PRIu64 "\n",
+		       st->active, st->active, st->generation);
+		return 0;
+	}
+	printf("SLOT=%c MODE=CONFIRMED TRIAL_LEFT=0 ACTIVE=%c GENERATION=%" PRIu64 "\n",
+	       st->active, st->active, st->generation);
+	return 0;
+}
+
+static int stage_slot(int dirfd, int argc, char **argv, struct ota_state *st)
+{
+	const char *cmd = argv[1];
+	const char *path = argv[2];
+	char target = 0;
+	uint64_t gen = 0;
+	uint64_t trials = 2;
+
+	if (argc < 5 || argc > 6) {
+		fprintf(stderr, "Usage: spiral-ota-slot %s <state_file> b <generation> [trials]\n", cmd);
+		return 64;
+	}
+	if (!parse_slot(argv[3], &target, false) || !parse_u64(argv[4], &gen)) {
+		fprintf(stderr, "OTA_STAGE_INVALID_ARGS\n");
+		return 64;
+	}
+	if (argc == 6 && (!parse_u64(argv[5], &trials) || trials < 1 || trials > 3)) {
+		fprintf(stderr, "OTA_STAGE_INVALID_TRIALS\n");
+		return 64;
+	}
+	if (target == st->active) {
+		fprintf(stderr, "OTA_STAGE_REJECTED_ACTIVE_SLOT\n");
+		return 66;
+	}
+	if (target == 'a') {
+		fprintf(stderr, "OTA_STAGE_REJECTED_IMMUTABLE_A\n");
+		return 68;
+	}
+	if (st->pending) {
+		fprintf(stderr, "OTA_STAGE_REJECTED_PENDING_TRIAL\n");
+		return 75;
+	}
+	if (gen <= st->generation) {
+		fprintf(stderr, "OTA_STAGE_REJECTED_DOWNGRADE cur=%" PRIu64 " req=%" PRIu64 "\n",
+			st->generation, gen);
+		return 67;
+	}
+	if (!strcmp(cmd, "check-stage"))
+		return 0;
+	st->pending = target;
+	st->pending_gen = gen;
+	st->trial = (unsigned int)trials;
+	if (save_state_atomic(dirfd, path, st) != 0) {
+		fprintf(stderr, "OTA_STATE_WRITE_FAILED\n");
+		return 74;
+	}
+	printf("OTA_STAGED SLOT=%c GENERATION=%" PRIu64 " TRIAL_LEFT=%u ACTIVE=%c\n",
+	       st->pending, st->pending_gen, st->trial, st->active);
+	return 0;
+}
+
+static int confirm_slot(int dirfd, int argc, char **argv, struct ota_state *st)
+{
+	const char *path = argv[2];
+	char trial[128];
+
+	if (!st->selected || argc != 4) {
+		fprintf(stderr, "OTA_CONFIRM_REFUSED_NO_TRIAL\n");
+		return 72;
+	}
+	trial_line(trial, sizeof(trial), st);
+	if (strcmp(argv[3], trial)) {
+		fprintf(stderr, "OTA_CONFIRM_REFUSED_TRIAL_MISMATCH\n");
+		return 72;
+	}
+	st->active = st->pending;
+	st->generation = st->pending_gen;
+	st->selected = false;
+	st->pending = 0;
+	st->pending_gen = 0;
+	st->trial = 0;
+	if (save_state_atomic(dirfd, path, st) != 0) {
+		fprintf(stderr, "OTA_STATE_WRITE_FAILED\n");
+		return 74;
+	}
+	printf("OTA_CONFIRMED ACTIVE=%c GENERATION=%" PRIu64 "\n", st->active, st->generation);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	struct ota_state st;
-	char trial[128];
 	int dirfd = -1;
 
 	if (argc < 3) {
@@ -297,107 +417,12 @@ int main(int argc, char **argv)
 		return 0;
 	}
 
-	if (!strcmp(cmd, "select")) {
-		if (st.pending != 0 && st.trial > 0) {
-			st.trial--;
-			st.selected = true;
-			if (save_state_atomic(dirfd, path, &st) != 0) {
-				fprintf(stderr, "OTA_STATE_WRITE_FAILED\n");
-				return 74;
-			}
-			trial_line(trial, sizeof(trial), &st);
-			puts(trial);
-			return 0;
-		}
-		if (st.pending != 0 && st.trial == 0) {
-			/* Exhausted unconfirmed trials -> automatic rollback to known-good ACTIVE_SLOT */
-			st.pending = 0;
-			st.pending_gen = 0;
-			st.selected = false;
-			if (save_state_atomic(dirfd, path, &st) != 0) {
-				fprintf(stderr, "OTA_STATE_WRITE_FAILED\n");
-				return 74;
-			}
-			printf("SLOT=%c MODE=ROLLBACK_TO_ACTIVE TRIAL_LEFT=0 ACTIVE=%c GENERATION=%" PRIu64 "\n",
-			       st.active, st.active, st.generation);
-			return 0;
-		}
-		printf("SLOT=%c MODE=CONFIRMED TRIAL_LEFT=0 ACTIVE=%c GENERATION=%" PRIu64 "\n",
-		       st.active, st.active, st.generation);
-		return 0;
-	}
-
-	if (!strcmp(cmd, "stage") || !strcmp(cmd, "check-stage")) {
-		char target = 0;
-		uint64_t gen = 0;
-		uint64_t trials = 2;
-
-		if (argc < 5 || argc > 6) {
-			fprintf(stderr, "Usage: spiral-ota-slot %s <state_file> b <generation> [trials]\n", cmd);
-			return 64;
-		}
-		if (!parse_slot(argv[3], &target, false) || !parse_u64(argv[4], &gen)) {
-			fprintf(stderr, "OTA_STAGE_INVALID_ARGS\n");
-			return 64;
-		}
-		if (argc == 6 && (!parse_u64(argv[5], &trials) || trials < 1 || trials > 3)) {
-			fprintf(stderr, "OTA_STAGE_INVALID_TRIALS\n");
-			return 64;
-		}
-		if (target == st.active) {
-			fprintf(stderr, "OTA_STAGE_REJECTED_ACTIVE_SLOT\n");
-			return 66;
-		}
-		if (target == 'a') {
-			fprintf(stderr, "OTA_STAGE_REJECTED_IMMUTABLE_A\n");
-			return 68;
-		}
-		if (st.pending) {
-			fprintf(stderr, "OTA_STAGE_REJECTED_PENDING_TRIAL\n");
-			return 75;
-		}
-		if (gen <= st.generation) {
-			fprintf(stderr, "OTA_STAGE_REJECTED_DOWNGRADE cur=%" PRIu64 " req=%" PRIu64 "\n",
-				st.generation, gen);
-			return 67;
-		}
-		if (!strcmp(cmd, "check-stage"))
-			return 0;
-		st.pending = target;
-		st.pending_gen = gen;
-		st.trial = (unsigned int)trials;
-		if (save_state_atomic(dirfd, path, &st) != 0) {
-			fprintf(stderr, "OTA_STATE_WRITE_FAILED\n");
-			return 74;
-		}
-		printf("OTA_STAGED SLOT=%c GENERATION=%" PRIu64 " TRIAL_LEFT=%u ACTIVE=%c\n",
-		       st.pending, st.pending_gen, st.trial, st.active);
-		return 0;
-	}
-
-	if (!strcmp(cmd, "confirm")) {
-		if (!st.selected || argc != 4) {
-			fprintf(stderr, "OTA_CONFIRM_REFUSED_NO_TRIAL\n");
-			return 72;
-		}
-		trial_line(trial, sizeof(trial), &st);
-		if (strcmp(argv[3], trial)) {
-			fprintf(stderr, "OTA_CONFIRM_REFUSED_TRIAL_MISMATCH\n");
-			return 72;
-		}
-		st.active = st.pending;
-		st.generation = st.pending_gen;
-		st.selected = false;
-		st.pending = 0;
-		st.pending_gen = 0;
-		st.trial = 0;
-		if (save_state_atomic(dirfd, path, &st) != 0) {
-			fprintf(stderr, "OTA_STATE_WRITE_FAILED\n");
-			return 74;
-		}
-		printf("OTA_CONFIRMED ACTIVE=%c GENERATION=%" PRIu64 "\n", st.active, st.generation);
-		return 0;
-	}
+	if (!strcmp(cmd, "select"))
+		return select_slot(dirfd, path, &st);
+	if (!strcmp(cmd, "stage") || !strcmp(cmd, "check-stage"))
+		return stage_slot(dirfd, argc, argv, &st);
+	if (!strcmp(cmd, "confirm"))
+		return confirm_slot(dirfd, argc, argv, &st);
 
 	fprintf(stderr, "Unknown command: %s\n", cmd);
 	return 64;

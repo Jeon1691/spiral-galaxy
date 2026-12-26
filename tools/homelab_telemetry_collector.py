@@ -321,64 +321,83 @@ def _canary(row: dict[str, Any]) -> str | None:
     return None
 
 
+def _boot_sequence(ok_rows: list[dict[str, Any]]) -> list[str]:
+    boot_ids: list[str] = []
+    for r in ok_rows:
+        bid = str(r.get("boot_id", ""))
+        if bid and bid != "unknown" and (not boot_ids or boot_ids[-1] != bid):
+            boot_ids.append(bid)
+    return boot_ids
+
+
+def _canary_intact(rows: list[dict[str, Any]], ok_rows: list[dict[str, Any]]) -> bool | None:
+    # An unreachable interval must have evidence on both sides. A reachable
+    # sample missing its canary leaves the comparison incomplete.
+    canary_hashes = [_canary(r) for r in ok_rows]
+    canary_intact = None
+    if len(set(canary_hashes) - {None}) > 1:
+        canary_intact = False
+    elif len(rows) >= 2 and rows[0]["reachable"] and rows[-1]["reachable"] and all(canary_hashes):
+        canary_intact = True
+    return canary_intact
+
+
+def _power_summary(ok_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    soc_temps = [float(r["soc_max_temp_c"]) for r in ok_rows if float(r.get("soc_max_temp_c", 0)) > 0]
+    bat_temps = [float(r["bat_temp_c"]) for r in ok_rows if r.get("bat_temp_c") is not None]
+    wall_states = [int(r["wall_online"]) for r in ok_rows if int(r.get("wall_online", -1)) in (0, 1)]
+    return {
+        "wall_power_online_samples": sum(1 for w in wall_states if w == 1),
+        "wall_power_battery_samples": sum(1 for w in wall_states if w == 0),
+        "wall_power_recoveries": _recoveries(wall_states),
+        "soc_temp_min_c": round(min(soc_temps), 2) if soc_temps else None,
+        "soc_temp_avg_c": round(sum(soc_temps) / len(soc_temps), 2) if soc_temps else None,
+        "soc_temp_max_c": round(max(soc_temps), 2) if soc_temps else None,
+        "bat_temp_min_c": round(min(bat_temps), 2) if bat_temps else None,
+        "bat_temp_max_c": round(max(bat_temps), 2) if bat_temps else None,
+    }
+
+
+def _node_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    ok_rows = [r for r in rows if r.get("reachable")]
+    boot_ids = _boot_sequence(ok_rows)
+    final = rows[-1]
+    last_ok = ok_rows[-1] if ok_rows else None
+    fields = ("services_up", "containers_up", "wg_up", "wg_peers", "wg_total", "http_cluster_ok")
+    intervals = [r["interval_since_previous_s"] for r in rows if r.get("interval_since_previous_s") is not None]
+    return {
+        "model": last_ok["model"] if last_ok else "unknown",
+        "samples_total": len(rows),
+        "samples_reachable": len(ok_rows),
+        "samples_unreachable": len(rows) - len(ok_rows),
+        "ssh_recoveries": _recoveries([r["reachable"] for r in rows]),
+        "http_recoveries": _recoveries([r.get("http_cluster_ok") for r in ok_rows]),
+        "wg_recoveries": _recoveries([_wg_ok(r) for r in ok_rows]),
+        "outage_recoveries": _outage_recoveries(rows),
+        "max_observed_interval_s": max(intervals, default=None),
+        "distinct_boot_ids": len(set(boot_ids)),
+        "boot_id_sequence": boot_ids,
+        **_power_summary(ok_rows),
+        "final_reachable": final["reachable"],
+        "final_timestamp": final["timestamp"],
+        "final_wg_ok": _wg_ok(final),
+        **{f"final_{k}": final.get(k) if final["reachable"] else None for k in fields},
+        "last_reachable": {k: last_ok.get(k) for k in ("timestamp", *fields)} if last_ok else None,
+        "canary_intact": _canary_intact(rows, ok_rows),
+        "canary_sha256": _canary(final),
+    }
+
+
 def summarize_telemetry(samples: list[dict[str, Any]]) -> dict[str, Any]:
     """Summarize wall-power, temperatures, outages, boot changes, and canary data integrity per node."""
     by_node: dict[str, list[dict[str, Any]]] = {}
     for s in samples:
         by_node.setdefault(str(s["node"]), []).append(s)
 
-    summary: dict[str, Any] = {"total_samples": len(samples), "nodes": {}}
-    for node, rows in sorted(by_node.items()):
-        ok_rows = [r for r in rows if r.get("reachable")]
-        soc_temps = [float(r["soc_max_temp_c"]) for r in ok_rows if float(r.get("soc_max_temp_c", 0)) > 0]
-        bat_temps = [float(r["bat_temp_c"]) for r in ok_rows if r.get("bat_temp_c") is not None]
-        wall_states = [int(r["wall_online"]) for r in ok_rows if int(r.get("wall_online", -1)) in (0, 1)]
-        boot_ids: list[str] = []
-        for r in ok_rows:
-            bid = str(r.get("boot_id", ""))
-            if bid and bid != "unknown" and (not boot_ids or boot_ids[-1] != bid):
-                boot_ids.append(bid)
-
-        # An unreachable interval must have evidence on both sides. A reachable
-        # sample missing its canary leaves the comparison incomplete.
-        canary_hashes = [_canary(r) for r in ok_rows]
-        canary_intact = None
-        if len(set(canary_hashes) - {None}) > 1:
-            canary_intact = False
-        elif len(rows) >= 2 and rows[0]["reachable"] and rows[-1]["reachable"] and all(canary_hashes):
-            canary_intact = True
-        final = rows[-1]
-        last_ok = ok_rows[-1] if ok_rows else None
-        fields = ("services_up", "containers_up", "wg_up", "wg_peers", "wg_total", "http_cluster_ok")
-        intervals = [r["interval_since_previous_s"] for r in rows if r.get("interval_since_previous_s") is not None]
-        summary["nodes"][node] = {
-            "model": last_ok["model"] if last_ok else "unknown",
-            "samples_total": len(rows),
-            "samples_reachable": len(ok_rows),
-            "samples_unreachable": len(rows) - len(ok_rows),
-            "ssh_recoveries": _recoveries([r["reachable"] for r in rows]),
-            "http_recoveries": _recoveries([r.get("http_cluster_ok") for r in ok_rows]),
-            "wg_recoveries": _recoveries([_wg_ok(r) for r in ok_rows]),
-            "outage_recoveries": _outage_recoveries(rows),
-            "max_observed_interval_s": max(intervals, default=None),
-            "distinct_boot_ids": len(set(boot_ids)),
-            "boot_id_sequence": boot_ids,
-            "wall_power_online_samples": sum(1 for w in wall_states if w == 1),
-            "wall_power_battery_samples": sum(1 for w in wall_states if w == 0),
-            "wall_power_recoveries": _recoveries(wall_states),
-            "soc_temp_min_c": round(min(soc_temps), 2) if soc_temps else None,
-            "soc_temp_avg_c": round(sum(soc_temps) / len(soc_temps), 2) if soc_temps else None,
-            "soc_temp_max_c": round(max(soc_temps), 2) if soc_temps else None,
-            "bat_temp_min_c": round(min(bat_temps), 2) if bat_temps else None,
-            "bat_temp_max_c": round(max(bat_temps), 2) if bat_temps else None,
-            "final_reachable": final["reachable"],
-            "final_timestamp": final["timestamp"],
-            "final_wg_ok": _wg_ok(final),
-            **{f"final_{k}": final.get(k) if final["reachable"] else None for k in fields},
-            "last_reachable": {k: last_ok.get(k) for k in ("timestamp", *fields)} if last_ok else None,
-            "canary_intact": canary_intact,
-            "canary_sha256": _canary(final),
-        }
+    summary: dict[str, Any] = {
+        "total_samples": len(samples),
+        "nodes": {node: _node_summary(rows) for node, rows in sorted(by_node.items())},
+    }
     # Compare final readings separately from each node's time-series integrity.
     digests = [node["canary_sha256"] for node in summary["nodes"].values()]
     summary["final_canaries_match_across_nodes"] = (

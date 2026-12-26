@@ -37,8 +37,8 @@ spiral_validate_root_version() {
       slug=${slug%-storage-v[12]}
       case "$slug" in
         ''|*[!a-z0-9._-]*) return 1 ;;
+        *) [ "${#slug}" -ge 2 ] && [ "${#slug}" -le 32 ] || return 1 ;;
       esac
-      [ "${#slug}" -ge 2 ] && [ "${#slug}" -le 32 ] || return 1
       return 0
       ;;
     *)
@@ -194,11 +194,10 @@ spiral_check_pkg_db() {
 spiral_http_get() {
   root="$1"
   url="$2"
-  if command -v busybox >/dev/null 2>&1; then
-    if out=$(busybox wget -qO- -T 2 "$url" 2>/dev/null); then
-      printf '%s' "$out"
-      return 0
-    fi
+  if command -v busybox >/dev/null 2>&1 &&
+     out=$(busybox wget -qO- -T 2 "$url" 2>/dev/null); then
+    printf '%s' "$out"
+    return 0
   fi
   if [ -n "$root" ] && [ -x "$root/usr/bin/curl" ]; then
     _spiral_cmd chroot "$root" /usr/bin/curl --noproxy '*' -fsS --connect-timeout 1 --max-time 2 "$url" 2>/dev/null

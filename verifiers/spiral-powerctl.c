@@ -18,10 +18,11 @@
 int main(int argc, char **argv)
 {
 	int cmd = RB_AUTOBOOT;
-	const char *prog = (argc > 0 && argv[0]) ? strrchr(argv[0], '/') : NULL;
+	const char *path = (argc > 0 && argv[0]) ? argv[0] : "spiral-reboot";
+	const char *slash = strrchr(path, '/');
+	const char *prog = slash ? slash + 1 : path;
 	struct timespec flush_delay = { 0, 200000000L };
 
-	prog = prog ? prog + 1 : ((argc > 0 && argv[0]) ? argv[0] : "spiral-reboot");
 	if (strstr(prog, "poweroff") || strstr(prog, "halt") ||
 	    (argc > 1 && (!strcmp(argv[1], "-p") || !strcmp(argv[1], "--poweroff")))) {
 		cmd = RB_POWER_OFF;

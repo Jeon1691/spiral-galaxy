@@ -22,6 +22,7 @@ try:
 except ImportError:
     from _path_guard import sanitize_cli_path
 
+ANDROID_MAGIC = "ANDROID!"
 BOOT_V4_PAGE = 4096
 BOOT_V4_SIG_SIZE_OFFSET = 1580
 VNDRBOOT_V4_HDR_SIZE_OFFSET = 2092
@@ -43,84 +44,90 @@ def align_up(value: int, page: int) -> int:
 def inspect_gki_v4(image: bytes) -> Dict[str, object]:
     """Parse an ANDROID! v4 or VNDRBOOT v4 image header and return section metadata."""
     magic = image[:8]
-    if magic == b"ANDROID!":
-        if len(image) < BOOT_V4_PAGE:
-            raise ValueError("Truncated ANDROID! v4 image")
-        kernel_sz, ramdisk_sz, _os_ver, hdr_sz = struct.unpack_from("<4I", image, 8)
-        hdr_ver = struct.unpack_from("<I", image, 40)[0]
-        sig_sz = struct.unpack_from("<I", image, BOOT_V4_SIG_SIZE_OFFSET)[0]
-        if hdr_ver != 4:
-            raise ValueError(f"Expected ANDROID! header version 4, got {hdr_ver}")
-        k_off = BOOT_V4_PAGE
-        r_off = k_off + align_up(kernel_sz, BOOT_V4_PAGE)
-        return {
-            "magic": "ANDROID!",
-            "header_version": hdr_ver,
-            "header_size": hdr_sz,
-            "page_size": BOOT_V4_PAGE,
-            "kernel_size": kernel_sz,
-            "ramdisk_size": ramdisk_sz,
-            "signature_size": sig_sz,
-            "kernel_sha256": hashlib.sha256(image[k_off : k_off + kernel_sz]).hexdigest()
-            if kernel_sz
-            else "",
-            "ramdisk_sha256": hashlib.sha256(image[r_off : r_off + ramdisk_sz]).hexdigest()
-            if ramdisk_sz
-            else "",
-            "total_bytes": len(image),
-        }
-
+    if magic == ANDROID_MAGIC.encode("ascii"):
+        return _inspect_boot_header(image)
     if magic == b"VNDRBOOT":
-        if len(image) < 2128:
-            raise ValueError("Truncated VNDRBOOT v4 image")
-        hdr_ver, page_sz = struct.unpack_from("<2I", image, 8)
-        if hdr_ver != 4 or page_sz not in (2048, 4096):
-            raise ValueError(f"Unsupported VNDRBOOT v4 geometry: ver={hdr_ver} page={page_sz}")
-        ramdisk_sz = struct.unpack_from("<I", image, 24)[0]
-        hdr_sz = struct.unpack_from("<I", image, VNDRBOOT_V4_HDR_SIZE_OFFSET)[0]
-        dtb_sz = struct.unpack_from("<I", image, VNDRBOOT_V4_DTB_SIZE_OFFSET)[0]
-        tbl_sz = struct.unpack_from("<I", image, VNDRBOOT_V4_TABLE_SIZE_OFFSET)[0]
-        tbl_cnt = struct.unpack_from("<I", image, VNDRBOOT_V4_TABLE_ENTRIES_OFFSET)[0]
-        tbl_esz = struct.unpack_from("<I", image, VNDRBOOT_V4_TABLE_ENTRY_SIZE_OFFSET)[0]
-        bc_sz = struct.unpack_from("<I", image, VNDRBOOT_V4_BOOTCONFIG_SIZE_OFFSET)[0]
-
-        off_hdr = align_up(hdr_sz, page_sz)
-        off_ramdisk = off_hdr
-        off_dtb = off_ramdisk + align_up(ramdisk_sz, page_sz)
-        off_tbl = off_dtb + align_up(dtb_sz, page_sz)
-        off_bc = off_tbl + align_up(tbl_sz, page_sz)
-
-        return {
-            "magic": "VNDRBOOT",
-            "header_version": hdr_ver,
-            "header_size": hdr_sz,
-            "page_size": page_sz,
-            "ramdisk_size": ramdisk_sz,
-            "dtb_size": dtb_sz,
-            "ramdisk_table_size": tbl_sz,
-            "ramdisk_table_entries": tbl_cnt,
-            "ramdisk_table_entry_size": tbl_esz,
-            "bootconfig_size": bc_sz,
-            "ramdisk_offset": off_ramdisk,
-            "dtb_offset": off_dtb,
-            "table_offset": off_tbl,
-            "bootconfig_offset": off_bc,
-            "ramdisk_sha256": hashlib.sha256(image[off_ramdisk : off_ramdisk + ramdisk_sz]).hexdigest()
-            if ramdisk_sz
-            else "",
-            "dtb_sha256": hashlib.sha256(image[off_dtb : off_dtb + dtb_sz]).hexdigest()
-            if dtb_sz
-            else "",
-            "total_bytes": len(image),
-        }
-
+        return _inspect_vendor_header(image)
     raise ValueError(f"Unrecognized GKI v4 magic {magic!r}")
+
+
+def _inspect_boot_header(image: bytes) -> Dict[str, object]:
+    if len(image) < BOOT_V4_PAGE:
+        raise ValueError("Truncated ANDROID! v4 image")
+    kernel_sz, ramdisk_sz, _os_ver, hdr_sz = struct.unpack_from("<4I", image, 8)
+    hdr_ver = struct.unpack_from("<I", image, 40)[0]
+    sig_sz = struct.unpack_from("<I", image, BOOT_V4_SIG_SIZE_OFFSET)[0]
+    if hdr_ver != 4:
+        raise ValueError(f"Expected ANDROID! header version 4, got {hdr_ver}")
+    k_off = BOOT_V4_PAGE
+    r_off = k_off + align_up(kernel_sz, BOOT_V4_PAGE)
+    return {
+        "magic": ANDROID_MAGIC,
+        "header_version": hdr_ver,
+        "header_size": hdr_sz,
+        "page_size": BOOT_V4_PAGE,
+        "kernel_size": kernel_sz,
+        "ramdisk_size": ramdisk_sz,
+        "signature_size": sig_sz,
+        "kernel_sha256": hashlib.sha256(image[k_off : k_off + kernel_sz]).hexdigest()
+        if kernel_sz
+        else "",
+        "ramdisk_sha256": hashlib.sha256(image[r_off : r_off + ramdisk_sz]).hexdigest()
+        if ramdisk_sz
+        else "",
+        "total_bytes": len(image),
+    }
+
+
+def _inspect_vendor_header(image: bytes) -> Dict[str, object]:
+    if len(image) < 2128:
+        raise ValueError("Truncated VNDRBOOT v4 image")
+    hdr_ver, page_sz = struct.unpack_from("<2I", image, 8)
+    if hdr_ver != 4 or page_sz not in (2048, 4096):
+        raise ValueError(f"Unsupported VNDRBOOT v4 geometry: ver={hdr_ver} page={page_sz}")
+    ramdisk_sz = struct.unpack_from("<I", image, 24)[0]
+    hdr_sz = struct.unpack_from("<I", image, VNDRBOOT_V4_HDR_SIZE_OFFSET)[0]
+    dtb_sz = struct.unpack_from("<I", image, VNDRBOOT_V4_DTB_SIZE_OFFSET)[0]
+    tbl_sz = struct.unpack_from("<I", image, VNDRBOOT_V4_TABLE_SIZE_OFFSET)[0]
+    tbl_cnt = struct.unpack_from("<I", image, VNDRBOOT_V4_TABLE_ENTRIES_OFFSET)[0]
+    tbl_esz = struct.unpack_from("<I", image, VNDRBOOT_V4_TABLE_ENTRY_SIZE_OFFSET)[0]
+    bc_sz = struct.unpack_from("<I", image, VNDRBOOT_V4_BOOTCONFIG_SIZE_OFFSET)[0]
+
+    off_hdr = align_up(hdr_sz, page_sz)
+    off_ramdisk = off_hdr
+    off_dtb = off_ramdisk + align_up(ramdisk_sz, page_sz)
+    off_tbl = off_dtb + align_up(dtb_sz, page_sz)
+    off_bc = off_tbl + align_up(tbl_sz, page_sz)
+
+    return {
+        "magic": "VNDRBOOT",
+        "header_version": hdr_ver,
+        "header_size": hdr_sz,
+        "page_size": page_sz,
+        "ramdisk_size": ramdisk_sz,
+        "dtb_size": dtb_sz,
+        "ramdisk_table_size": tbl_sz,
+        "ramdisk_table_entries": tbl_cnt,
+        "ramdisk_table_entry_size": tbl_esz,
+        "bootconfig_size": bc_sz,
+        "ramdisk_offset": off_ramdisk,
+        "dtb_offset": off_dtb,
+        "table_offset": off_tbl,
+        "bootconfig_offset": off_bc,
+        "ramdisk_sha256": hashlib.sha256(image[off_ramdisk : off_ramdisk + ramdisk_sz]).hexdigest()
+        if ramdisk_sz
+        else "",
+        "dtb_sha256": hashlib.sha256(image[off_dtb : off_dtb + dtb_sz]).hexdigest()
+        if dtb_sz
+        else "",
+        "total_bytes": len(image),
+    }
 
 
 def repack_boot_v4(stock: bytes, kernel: bytes) -> bytes:
     """Repack an ANDROID! v4 kernel-only boot.img with a replacement kernel image."""
     info = inspect_gki_v4(stock)
-    if info["magic"] != "ANDROID!":
+    if info["magic"] != ANDROID_MAGIC:
         raise ValueError("Stock boot reference must be an ANDROID! v4 image")
     if not kernel:
         raise ValueError("Replacement kernel image is empty")
@@ -137,7 +144,7 @@ def repack_boot_v4(stock: bytes, kernel: bytes) -> bytes:
 def repack_init_boot_v4(stock: bytes, ramdisk: bytes) -> bytes:
     """Repack an ANDROID! v4 init_boot.img with a replacement LZ4/gzip ramdisk."""
     info = inspect_gki_v4(stock)
-    if info["magic"] != "ANDROID!":
+    if info["magic"] != ANDROID_MAGIC:
         raise ValueError("Stock init_boot reference must be an ANDROID! v4 image")
     if not ramdisk:
         raise ValueError("Replacement init_boot ramdisk is empty")
@@ -185,7 +192,7 @@ def repack_vendor_kernel_boot_v4(stock: bytes, ramdisk: bytes) -> bytes:
                 f"got entries={tbl_cnt} entry_size={tbl_esz} table_size={tbl_sz}"
             )
         tbl = bytearray(stock[tbl_off : tbl_off + tbl_sz])
-        struct.pack_into("<2I", tbl, 0, len(ramdisk), 0)  # size, offset=0
+        struct.pack_into("<2I", tbl, 0, len(ramdisk), 0)
         tbl_bytes = padded(bytes(tbl), page)
 
     out = bytes(hdr) + padded(ramdisk, page) + padded(dtb, page) + tbl_bytes

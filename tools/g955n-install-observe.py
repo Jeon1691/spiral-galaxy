@@ -44,7 +44,7 @@ def verify_power_and_usb(status, usb):
     ):
         raise Hold("Pinned R16 diagnostic Wi-Fi SSH health is unverified")
     capacity = field(status, "POWER_capacity")
-    if not re.fullmatch(r"(0|[1-9][0-9]?|100)", capacity):
+    if not re.fullmatch(r"(0|[1-9]\d?|100)", capacity, re.ASCII):
         raise Hold("Battery capacity is unknown or invalid")
     if field(status, "POWER_status") != "Charging":
         raise Hold("Battery status is not Charging")
@@ -52,7 +52,7 @@ def verify_power_and_usb(status, usb):
         raise Hold("Wired power status is not Charging")
     if field(status, "POWER_wired_online") != "1":
         raise Hold("Wired input is not online")
-    if not re.fullmatch(r"USB_LINK=configured WIRED_INPUT=ONLINE RECOVERY=IDLE COUNT=[0-9]+\n?", usb):
+    if not re.fullmatch(r"USB_LINK=configured WIRED_INPUT=ONLINE RECOVERY=IDLE COUNT=\d+\n?", usb, re.ASCII):
         raise Hold("USB data link is absent, unconfigured, or recovering")
     if int(capacity) < MIN_CAPACITY:
         raise Hold(f"Battery below {MIN_CAPACITY}% project minimum")
@@ -100,7 +100,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--interface", default="en0", help="Mac Wi-Fi enN interface")
     args = parser.parse_args()
-    if not re.fullmatch(r"en[0-9]{1,2}", args.interface):
+    if not re.fullmatch(r"en\d{1,2}", args.interface, re.ASCII):
         parser.error("expected a macOS enN interface")
     try:
         preflight(args.interface)

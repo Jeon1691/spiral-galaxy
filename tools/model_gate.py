@@ -16,6 +16,63 @@ def valid_token(value):
     return isinstance(value, str) and TOKEN.fullmatch(value) is not None
 
 
+def _valid_artifacts(assets, builds):
+    seen = set()
+    for item in assets:
+        if not isinstance(item, dict) or set(item) != {"build", "id"}:
+            return False
+        build = item["build"]
+        if not valid_token(build) or build not in builds or build in seen:
+            return False
+        if not isinstance(item["id"], str) or not FIXTURE.fullmatch(item["id"]):
+            return False
+        seen.add(build)
+    return seen == set(builds)
+
+
+def _record_error(record, synthetic):
+    builds = record.get("verified_builds")
+    assets = record.get("artifacts")
+    if not isinstance(builds, list) or not isinstance(assets, list):
+        return "invalid_catalog_record"
+    state = record.get("state")
+    if state != "synthetic-vm":
+        if not isinstance(state, str) or state not in REAL_STATES or builds or assets:
+            return "real_image_selection_disabled"
+        return None
+
+    if not synthetic or not record["model"].startswith("TEST-"):
+        return "fixture_in_nonfixture_catalog"
+    if not builds or any(not valid_token(build) or not build.startswith("TEST-") for build in builds):
+        return "invalid_fixture_build"
+    if len(set(builds)) != len(builds):
+        return "invalid_fixture_build"
+    if not _valid_artifacts(assets, builds):
+        return "invalid_fixture_artifact"
+    return None
+
+
+def _match_record(records, identity, synthetic):
+    # Validate the complete catalog, including records after an exact match.
+    seen = set()
+    match = None
+    for record in records:
+        if not isinstance(record, dict) or any(not valid_token(record.get(key)) for key in FIELDS):
+            return None, "invalid_catalog_record"
+        key = tuple(record[field] for field in FIELDS)
+        if key in seen:
+            return None, "duplicate_catalog_record"
+        seen.add(key)
+        error = _record_error(record, synthetic)
+        if error:
+            return None, error
+        if key == identity:
+            match = record
+    if match is None:
+        return None, "no_exact_identity_match"
+    return match, None
+
+
 def select(request, catalog, synthetic=False):
     def hold(reason):
         return {"decision": "HOLD", "reason": reason}
@@ -31,54 +88,10 @@ def select(request, catalog, synthetic=False):
         or not isinstance(catalog.get("models"), list)
     ):
         return hold("invalid_catalog")
-    seen = set()
-    matches = []
-    for record in catalog["models"]:
-        if not isinstance(record, dict) or any(
-            not valid_token(record.get(key)) for key in FIELDS
-        ):
-            return hold("invalid_catalog_record")
-        key = tuple(record[field] for field in FIELDS)
-        if key in seen:
-            return hold("duplicate_catalog_record")
-        seen.add(key)
-        state = record.get("state")
-        builds = record.get("verified_builds")
-        assets = record.get("artifacts")
-        if not isinstance(builds, list) or not isinstance(assets, list):
-            return hold("invalid_catalog_record")
-        if state == "synthetic-vm":
-            if not synthetic or not record["model"].startswith("TEST-"):
-                return hold("fixture_in_nonfixture_catalog")
-            if (
-                not builds
-                or any(not valid_token(build) or not build.startswith("TEST-") for build in builds)
-                or len(set(builds)) != len(builds)
-            ):
-                return hold("invalid_fixture_build")
-            seen_builds = set()
-            for item in assets:
-                if not isinstance(item, dict) or set(item) != {"build", "id"}:
-                    return hold("invalid_fixture_artifact")
-                build = item["build"]
-                if (
-                    not valid_token(build)
-                    or build not in builds
-                    or build in seen_builds
-                    or not isinstance(item["id"], str)
-                    or not FIXTURE.fullmatch(item["id"])
-                ):
-                    return hold("invalid_fixture_artifact")
-                seen_builds.add(build)
-            if seen_builds != set(builds):
-                return hold("invalid_fixture_artifact")
-        elif not isinstance(state, str) or state not in REAL_STATES or builds or assets:
-            return hold("real_image_selection_disabled")
-        if key == tuple(request[field] for field in FIELDS):
-            matches.append(record)
-    if not matches:
-        return hold("no_exact_identity_match")
-    record = matches[0]
+    identity = tuple(request[field] for field in FIELDS)
+    record, error = _match_record(catalog["models"], identity, synthetic)
+    if error:
+        return hold(error)
     if record["state"] != "synthetic-vm":
         return hold("no_device_validation")
     if request["build"] not in record["verified_builds"]:

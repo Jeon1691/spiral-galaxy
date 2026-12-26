@@ -108,7 +108,24 @@ def validate_os_profile(spec: dict[str, Any]) -> dict[str, Any]:
     if not (64 <= size_mib <= MAX_MIB):
         raise ValueError(f"recommended_rootfs_mib out of range [64..{MAX_MIB}]: {size_mib}")
 
-    bs = spec.get("bootstrap")
+    return {
+        "schema": 1,
+        "id": pid,
+        "name": name,
+        "distro_id": distro_id,
+        "version_id": version_id,
+        "codename": codename,
+        "arch": arch,
+        "libc": libc,
+        "package_manager": pkg_mgr,
+        "root_version_marker": marker,
+        "recommended_rootfs_mib": size_mib,
+        "ssh_supports_pam": ssh_pam,
+        "bootstrap": _validate_bootstrap(spec.get("bootstrap")),
+    }
+
+
+def _validate_bootstrap(bs: object) -> dict[str, Any]:
     if not isinstance(bs, dict):
         raise ValueError("Missing bootstrap object")
     oci_image = str(bs.get("oci_image", ""))
@@ -132,24 +149,10 @@ def validate_os_profile(spec: dict[str, Any]) -> dict[str, Any]:
         clean_pkgs.append(sp)
 
     return {
-        "schema": 1,
-        "id": pid,
-        "name": name,
-        "distro_id": distro_id,
-        "version_id": version_id,
-        "codename": codename,
-        "arch": arch,
-        "libc": libc,
-        "package_manager": pkg_mgr,
-        "root_version_marker": marker,
-        "recommended_rootfs_mib": size_mib,
-        "ssh_supports_pam": ssh_pam,
-        "bootstrap": {
-            "oci_image": oci_image,
-            "native_method": native_method,
-            "mirror": mirror,
-            "packages": clean_pkgs,
-        },
+        "oci_image": oci_image,
+        "native_method": native_method,
+        "mirror": mirror,
+        "packages": clean_pkgs,
     }
 
 
@@ -267,7 +270,7 @@ echo "SPIRAL_{method}_ROOTFS_BUILT profile={cfg['id']} image=$OUT_IMG size_mib=$
 """
 
 
-def _render_oci_build_script(cfg: dict[str, Any], *, size_mib: int, legacy_marker: bool = False) -> str:
+def _render_oci_build_script(cfg: dict[str, Any], *, size_mib: int) -> str:
     oci_img = cfg["bootstrap"]["oci_image"]
     install_cmd = _pkg_install_snippet(cfg)
     return f"""#!/bin/sh
@@ -422,7 +425,7 @@ def generate_rootfs_bundle(
     emit("health.txt", health_token + "\n")
     emit("provision_rootfs.py", (PROFILES_DIR / "provision_rootfs.py").read_text(encoding="utf-8"))
     emit("prepare-rootfs-tree.sh", _render_prepare_tree_script(cfg, size_mib=final_size, legacy_marker=legacy_marker), executable=True)
-    emit("build-rootfs-oci.sh", _render_oci_build_script(cfg, size_mib=final_size, legacy_marker=legacy_marker), executable=True)
+    emit("build-rootfs-oci.sh", _render_oci_build_script(cfg, size_mib=final_size), executable=True)
     emit("build-rootfs-native.sh", _render_native_build_script(cfg, size_mib=final_size), executable=True)
 
     manifest = {
@@ -463,18 +466,17 @@ def main(argv: list[str] | None = None) -> int:
                 f"{prof['id']:14s}  {prof['libc']:16s}  {prof['package_manager']:7s}  "
                 f"{prof['root_version_marker']:28s}  {prof['name']}"
             )
-        return 0
-
-    res = generate_rootfs_bundle(
-        args.os,
-        args.out,
-        size_mib=args.size_mib,
-        legacy_marker=args.legacy_marker,
-    )
-    print(
-        f"ROOTFS_BUNDLE_OK profile={res['profile_id']} libc={res['libc']} "
-        f"pkg={res['package_manager']} marker={res['root_version_marker']} size_mib={res['rootfs_size_mib']}"
-    )
+    else:
+        res = generate_rootfs_bundle(
+            args.os,
+            args.out,
+            size_mib=args.size_mib,
+            legacy_marker=args.legacy_marker,
+        )
+        print(
+            f"ROOTFS_BUNDLE_OK profile={res['profile_id']} libc={res['libc']} "
+            f"pkg={res['package_manager']} marker={res['root_version_marker']} size_mib={res['rootfs_size_mib']}"
+        )
     return 0
 
 
