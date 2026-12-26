@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
+import os
 import subprocess
 import tempfile
 import unittest
@@ -136,6 +137,73 @@ class BatteryGuardTests(unittest.TestCase):
 
 
 class HealthWatchdogTests(unittest.TestCase):
+    def test_missing_state_bad_df_or_unwritable_report_is_unknown(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            report = base / "report"
+            fake_df = base / "df"
+            fake_df.write_text('#!/bin/sh\necho header\necho "overlay 100 90 10 $PCT /"\nexit "$RC"\n')
+            fake_df.chmod(0o755)
+            for mount, pct, rc, target in [
+                (base / "missing", "90%", "0", report),
+                (base, "?", "0", report),
+                (base, "90%", "1", report),
+                (base, "50%", "0", base),  # directory cannot be a report file
+            ]:
+                result = subprocess.run(
+                    ["sh", WATCHDOG, "--state-mount", mount, "--report", target],
+                    env={"PATH": td + os.pathsep + os.environ["PATH"], "PCT": pct, "RC": rc},
+                    text=True, capture_output=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("status=UNKNOWN", result.stdout)
+                if target == report:
+                    self.assertIn("state_used_pct=UNKNOWN", report.read_text())
+                else:
+                    self.assertIn("REPORT_FAILED", result.stdout)
+
+    def test_default_overlay_paths_and_same_filesystem_only(self):
+        for early_boot in (True, False):
+            with self.subTest(early_boot=early_boot), tempfile.TemporaryDirectory() as td:
+                base = Path(td)
+                diag = base / "run/spiral-diag"
+                diag.mkdir(parents=True)
+                (diag / "boot-mode").write_text("DISK_OVERLAY\n")
+                mount = base / "run/spiral-private/persist-root" if early_boot else base
+                logs = mount / "var/log"
+                logs.mkdir(parents=True)
+                content = "first\nlast\n"
+                for name in ("spiral-autostart.log", "spiral-other.log", "unrelated.log"):
+                    (logs / name).write_text(content)
+                (logs / "spiral-link.log").symlink_to(logs / "unrelated.log")
+                # Redirect all default paths to the synthetic tree.
+                script = base / "watchdog.sh"
+                script.write_text(WATCHDOG.read_text().replace("/run/", td + "/run/")
+                                  .replace("STATE_MOUNT=/\n", f'STATE_MOUNT="{td}"\n'))
+                df = base / "df"
+                df.write_text("""#!/bin/sh
+case "$2" in
+  */spiral-other.log) point=/separate ;;
+  "$EXPECTED"|"$EXPECTED"/var/log/*.log) point=/ ;;
+  *) exit 1 ;;
+esac
+echo header
+echo "overlay 100 85 15 85% $point"
+""")
+                df.chmod(0o755)
+                result = subprocess.run(
+                    ["sh", script, "--trim-lines", "1"],
+                    env={"PATH": td + os.pathsep + os.environ["PATH"], "EXPECTED": str(mount)},
+                    text=True, capture_output=True, check=True,
+                )
+                self.assertIn("status=HIGH_USAGE", result.stdout)
+                self.assertIn("logs_trimmed=1", result.stdout)
+                self.assertEqual((base / "run/spiral-watchdog").read_text(), result.stdout)
+                self.assertEqual((logs / "spiral-autostart.log").read_text(), "last\n")
+                self.assertEqual((logs / "spiral-other.log").read_text(), content)
+                self.assertEqual((logs / "unrelated.log").read_text(), content)
+                self.assertTrue((logs / "spiral-link.log").is_symlink())
+
     def test_watchdog_trims_oversized_logs_when_threshold_reached(self):
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)
@@ -143,6 +211,13 @@ class HealthWatchdogTests(unittest.TestCase):
             log_dir.mkdir()
             big_log = log_dir / "drm-ui.log"
             big_log.write_text("\n".join(f"line-{i}" for i in range(50)) + "\n", encoding="utf-8")
+            big_log.chmod(0o640)
+            original = big_log.stat()
+            writer = big_log.open("a", encoding="utf-8")
+            self.addCleanup(writer.close)
+            # Long lines exceeding the bounded snapshot must not be partially retained.
+            huge = log_dir / "huge.log"
+            huge.write_text("head\n" * 20 + "x" * 1048576 + "\n")
             report = tdp / "watchdog.out"
 
             # --warn-pct 0 forces trim check regardless of host disk fullness
@@ -169,6 +244,35 @@ class HealthWatchdogTests(unittest.TestCase):
             kept = big_log.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(kept), 10)
             self.assertEqual(kept[-1], "line-49")
+            after = big_log.stat()
+            self.assertEqual((after.st_ino, after.st_mode, after.st_uid, after.st_gid),
+                             (original.st_ino, original.st_mode, original.st_uid, original.st_gid))
+            writer.write("after-trim\n")
+            writer.flush()
+            self.assertTrue(big_log.read_text().endswith("line-49\nafter-trim\n"))
+            self.assertTrue(huge.read_text().startswith("head\n" * 20))
+            self.assertFalse(list(log_dir.glob("*.trim.*")))
+
+    def test_watchdog_skips_logs_that_grow_during_snapshot(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            log = base / "growing.log"
+            log.write_text("a\nb\n")
+            tail = base / "tail"
+            tail.write_text("""#!/bin/sh
+/usr/bin/tail "$@" || exit 1
+if [ "$1" = -c ]; then echo c >> "$3"; fi
+""")
+            tail.chmod(0o755)
+            result = subprocess.run(
+                ["sh", WATCHDOG, "--state-mount", base, "--log-dir", base,
+                 "--warn-pct", "0", "--trim-lines", "1", "--report", base / "report"],
+                env={"PATH": td + os.pathsep + os.environ["PATH"]},
+                text=True, capture_output=True, check=True,
+            )
+            self.assertIn("logs_trimmed=0", result.stdout)
+            self.assertEqual(log.read_text(), "a\nb\nc\n")
+            self.assertFalse(list(base.glob("*.trim.*")))
 
 
 if __name__ == "__main__":

@@ -32,9 +32,11 @@ from typing import Any
 try:
     from tools._path_guard import ensure_child_path, sanitize_cli_path
     from tools.build_rootfs import generate_rootfs_bundle
+    from tools.fetch_upstream_patches import validate_manifest
 except ImportError:
     from _path_guard import ensure_child_path, sanitize_cli_path
     from build_rootfs import generate_rootfs_bundle
+    from fetch_upstream_patches import validate_manifest
 
 MAGIC_SPGROOT1 = b"SPGROOT1"
 SEAL_AREA_BYTES = 4096
@@ -96,60 +98,23 @@ def init_keys(out_dir: Path, force: bool = False) -> dict[str, str]:
     }
 
 
-def _render_write_window_header(profile: dict[str, Any]) -> tuple[int, int, str]:
-    s = profile["storage"]
-    first = int(s["start_512b"]) + int(s["writable_offset_bytes"]) // 512
-    limit = first + int(s["writable_length_bytes"]) // 512
-    hdr = (
-        "/* SPDX-License-Identifier: GPL-2.0-only */\n"
-        "#ifndef SPIRAL_WRITE_WINDOW_H\n"
-        "#define SPIRAL_WRITE_WINDOW_H\n"
-        "/* Linux block request positions are 512-byte sectors, including on 4K UFS. */\n"
-        f"#define SPIRAL_DATA_FIRST {first}ULL\n"
-        f"#define SPIRAL_DATA_LIMIT {limit}ULL\n"
-        "static inline int spiral_data_window(unsigned long long pos,\n"
-        "                                     unsigned long long nr)\n"
-        "{\n"
-        "    return nr && pos >= SPIRAL_DATA_FIRST && pos < SPIRAL_DATA_LIMIT &&\n"
-        "           nr <= SPIRAL_DATA_LIMIT - pos;\n"
-        "}\n"
-        "#endif\n"
-    )
-    return first, limit, hdr
-
-
-def _render_device_conf(profile: dict[str, Any], state_uuid: str) -> str:
-    mfr = profile["id"]["manufacturer"]
-    model = profile["id"]["model"]
-    dt = profile["devicetree"]
-    s = profile["storage"]
-    n = profile["network"]
-    dev_name = s["device_node"].removeprefix("/dev/")
-    root_limit = int(s["sealed_root_bytes"]) + int(s["seal_area_bytes"])
-    compat_octal = "\\000".join(dt["compatible"]) + "\\000"
-    wlan_mods = " ".join(n["wlan_modules"])
-    return (
-        f"# Generated from devices/{mfr}/{model.lower()}/port.json — do not edit by hand\n"
-        f"SPIRAL_DEVICE_MODEL='{model}'\n"
-        f"SPIRAL_DT_MODEL='{dt['model']}'\n"
-        f"SPIRAL_DT_COMPAT_OCTAL='{compat_octal}'\n"
-        f"SPIRAL_PART_NAME='{s['partition_name']}'\n"
-        f"SPIRAL_PART_DEV='{s['device_node']}'\n"
-        f"SPIRAL_PART_DEV_NAME='{dev_name}'\n"
-        f"SPIRAL_STORAGE_BUS='{s['bus_device']}'\n"
-        f"SPIRAL_PART_START_512B='{s['start_512b']}'\n"
-        f"SPIRAL_PART_SIZE_512B='{s['size_512b']}'\n"
-        f"SPIRAL_SECTOR_SIZE='{s['logical_block_size']}'\n"
-        f"SPIRAL_ROOT_SIZELIMIT='{root_limit}'\n"
-        f"SPIRAL_STATE_OFFSET='{s['writable_offset_bytes']}'\n"
-        f"SPIRAL_STATE_LENGTH='{s['writable_length_bytes']}'\n"
-        f"SPIRAL_STATE_SECTORS_512B='{int(s['writable_length_bytes']) // 512}'\n"
-        f"SPIRAL_STATE_UUID='{state_uuid}'\n"
-        f"SPIRAL_SSH_PORT='{n['ssh_port']}'\n"
-        f"SPIRAL_WIFI_IPV6='{n['wifi_link_local_ipv6']}'\n"
-        f"SPIRAL_USB_IPV6='{n['usb_link_local_ipv6']}'\n"
-        f"SPIRAL_WLAN_MODULES='{wlan_mods}'\n"
-    )
+def render_port(port_path: Path, state_uuid: str, repo_root: Path | None = None) -> dict[str, Any]:
+    """Use the same catalog validation and storage layout as the initramfs builder."""
+    source = Path(__file__).resolve().parents[1]
+    repo = sanitize_cli_path(repo_root, must_exist=True) if repo_root is not None else source
+    port = sanitize_cli_path(port_path, must_exist=True)
+    binary = os.environ.get("SPIRALCTL")
+    command = [binary] if binary else [
+        "cargo", "run", "--quiet", "--locked", "--offline", "-p", "spiral-cli", "--",
+    ]
+    command.extend([
+        "port", "render", str(port), "--state-uuid", state_uuid,
+        "--ports-dir", str(repo / "catalog" / "ports"),
+    ])
+    result = subprocess.run(command, cwd=source, text=True, capture_output=True)
+    if result.returncode:
+        raise ValueError(f"Port rendering failed: {result.stderr.strip()}")
+    return json.loads(result.stdout)
 
 
 def build_plan(
@@ -163,11 +128,18 @@ def build_plan(
     safe_port = sanitize_cli_path(port_path, must_exist=True)
     safe_out = sanitize_cli_path(out_dir)
     profile = json.loads(safe_port.read_text(encoding="utf-8"))
+    resolved_uuid = str(uuid.uuid4()) if state_uuid is None else state_uuid.lower()
+    rendered = render_port(safe_port, resolved_uuid, repo)
+    first, limit = rendered["write_window_512b"]
+    hdr = rendered["write_window_header"]
+    conf = rendered["device_conf"]
+    storage = profile["storage"]
+    if storage["sealed_root_bytes"] != 768 * 1024 * 1024 or storage["seal_area_bytes"] != SEAL_AREA_BYTES:
+        raise ValueError("The device verifier requires a 768 MiB rootfs and 4096-byte seal")
+    upstream_manifest = safe_port.parent / "kernel/UPSTREAM-PATCHES.json"
+    if upstream_manifest.is_file():
+        validate_manifest(json.loads(upstream_manifest.read_text(encoding="utf-8")))
     safe_out.mkdir(parents=True, exist_ok=True)
-    resolved_uuid = state_uuid or str(uuid.uuid4())
-
-    first, limit, hdr = _render_write_window_header(profile)
-    conf = _render_device_conf(profile, resolved_uuid)
 
     hdr_path = ensure_child_path(safe_out, "spiral-write-window.h")
     conf_path = ensure_child_path(safe_out, "spiral-device.conf")
@@ -207,7 +179,6 @@ def build_plan(
 
     configs_dir = safe_port.parent / "kernel/configs"
     config_fragments = sorted(str(p.relative_to(repo)) for p in configs_dir.glob("*.fragment")) if configs_dir.is_dir() else []
-    upstream_manifest = safe_port.parent / "kernel/UPSTREAM-PATCHES.json"
 
     plan = {
         "schema": 1,
@@ -226,7 +197,17 @@ def build_plan(
         "state_uuid": resolved_uuid,
         "write_window_512b": [first, limit],
         "writable_mib": int(profile["storage"]["writable_length_bytes"]) // (1024 * 1024),
+        "state_length_bytes": storage["state_length_bytes"],
+        "ota_slot_b_offset_bytes": storage.get("ota_slot_b_offset_bytes"),
         "header_matches_committed": header_matches_committed,
+        "provisioning": {
+            "default": "base-only",
+            "deployment_env": {
+                "SPIRAL_DEVICE_CONF": str(conf_path),
+                "SPIRAL_PROVISION_DIR": "<private-directory>",
+                "SPIRAL_RELEASE_PUB": "<release_ed25519.der>",
+            },
+        },
         "generated_files": {
             "write_window_header": str(hdr_path),
             "device_conf": str(conf_path),
@@ -298,6 +279,11 @@ def seal_rootfs(rootfs_path: Path, priv_key_path: Path, out_path: Path) -> dict[
     safe_rootfs = sanitize_cli_path(rootfs_path, must_exist=True)
     safe_priv_key = sanitize_cli_path(priv_key_path, must_exist=True)
     safe_out = sanitize_cli_path(out_path)
+    expected_size = safe_rootfs.stat().st_size
+    if expected_size == 0 or expected_size % 4096 != 0 or expected_size > 0xFFFFFFFF:
+        raise ValueError(f"Rootfs size must be a positive 4K-aligned uint32 (got {expected_size})")
+    if safe_out.exists() and (safe_out.samefile(safe_rootfs) or safe_out.samefile(safe_priv_key)):
+        raise ValueError("Sealed output must be distinct from its inputs")
     openssl = find_openssl()
     h = hashlib.sha256()
     size = 0
@@ -311,8 +297,8 @@ def seal_rootfs(rootfs_path: Path, priv_key_path: Path, out_path: Path) -> dict[
             dst.write(chunk)
             size += len(chunk)
 
-        if size == 0 or size % 4096 != 0 or size > 0xFFFFFFFF:
-            raise ValueError(f"Rootfs size must be a positive 4K-aligned uint32 (got {size})")
+        if size != expected_size:
+            raise ValueError("Rootfs size changed during sealing")
 
         digest = h.digest()
         signed_hdr = MAGIC_SPGROOT1 + struct.pack(">II", 1, size) + digest

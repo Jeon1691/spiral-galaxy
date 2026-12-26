@@ -17,7 +17,8 @@ busybox mkdir -m 0700 "$usb_control"
 busybox mkdir "$usb_control/sys"
 mount -t sysfs -o rw,nosuid,nodev,noexec sysfs "$usb_control/sys"
 mount --bind "$usb_control/sys" /sys
-mount -o remount,bind,ro,nosuid,nodev,noexec /sys
+# procfs is not mounted yet. Supply both operands so mount never needs /proc/mounts.
+mount -o remount,bind,ro,nosuid,nodev,noexec "$usb_control/sys" /sys
 model=
 if [ -r /sys/firmware/devicetree/base/model ]; then
   IFS= read -r model < /sys/firmware/devicetree/base/model || :

@@ -12,6 +12,7 @@ Adding a new device requires **zero changes** to `spiral-catalog`, `spiralctl`, 
 2. **Create `devices/<manufacturer>/<model-slug>/`**:
    - Copy [`port.example.json`](port.example.json) to `devices/<manufacturer>/<model-slug>/port.json` with `"status": "draft"`.
    - Fill in exact Device Tree `model` / `compatible`, audited target partition geometry (`start_512b`, `size_512b`, `logical_block_size`, `bus_device`), boot/sparse format, WLAN kernel modules, and recovery mode details.
+   - Set `storage.state_length_bytes` to the ext4 extent within the kernel write window. If the device reserves a second sealed image, declare `storage.ota_slot_b_offset_bytes` after the state slice. All state and slot offsets use bytes relative to the partition, aligned to 4096 bytes. See [storage layout and migration](../../runtime/README.md#storage-layout-and-migration).
 3. **Validate & generate device artifacts**:
    ```bash
    cargo run -p spiral-cli -- port validate devices/<manufacturer>/<model-slug>/port.json

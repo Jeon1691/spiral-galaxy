@@ -1,10 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Apply a signed SPGROOT1 rootfs image to the inactive A/B OTA slot with
+# Apply a signed SPGROOT1 rootfs image to the writable Slot B with
 # pre-write and post-write Ed25519 + SHA-256 verification and automatic rollback staging.
 set -eu
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# BusyBox ash may prefer its built-in losetup, which lacks --sizelimit.
+loop_tool=/usr/sbin/losetup
+[ -x "$loop_tool" ] || loop_tool=/sbin/losetup
 
+# shellcheck source=/dev/null
 [ -r /etc/spiral-device.conf ] && . /etc/spiral-device.conf
 
 usage() {
@@ -14,15 +18,10 @@ usage() {
 
 IMG=""
 GEN=""
-if [ -d /run/spiral-private/persist-state/ota ]; then
-  STATE_FILE="/run/spiral-private/persist-state/ota/slot.state"
-else
-  STATE_FILE="/var/lib/spiral-ota/slot.state"
-fi
+STATE_FILE="/var/lib/spiral-ota/slot.state"
 SLOT_A_DEV="${SPIRAL_OTA_SLOT_A_DEV:-}"
 SLOT_B_DEV="${SPIRAL_OTA_SLOT_B_DEV:-}"
 PART_DEV="${SPIRAL_PART_DEV:-}"
-SLOT_A_OFFSET="${SPIRAL_OTA_SLOT_A_OFFSET:-0}"
 SLOT_B_OFFSET="${SPIRAL_OTA_SLOT_B_OFFSET:-}"
 SLOT_SIZE="${SPIRAL_OTA_SLOT_SIZE:-805310464}"
 VERIFIER=""
@@ -44,7 +43,7 @@ while [ "$#" -gt 0 ]; do
     --slot-a-dev)    SLOT_A_DEV="$2"; shift 2 ;;
     --slot-b-dev)    SLOT_B_DEV="$2"; shift 2 ;;
     --part-dev)      PART_DEV="$2"; shift 2 ;;
-    --slot-a-offset) SLOT_A_OFFSET="$2"; shift 2 ;;
+    --slot-a-offset) [ "$2" = 0 ] || usage; shift 2 ;;
     --slot-b-offset) SLOT_B_OFFSET="$2"; shift 2 ;;
     --slot-size)     SLOT_SIZE="$2"; shift 2 ;;
     --verifier)      VERIFIER="$2"; shift 2 ;;
@@ -62,7 +61,7 @@ done
 active_loop=""
 cleanup() {
   if [ -n "$active_loop" ]; then
-    losetup -d "$active_loop" 2>/dev/null || :
+    "$loop_tool" -d "$active_loop" 2>/dev/null || :
     active_loop=""
   fi
 }
@@ -73,13 +72,13 @@ verify_image_or_blk() {
   if "$VERIFIER" "$path" >/dev/null 2>&1; then
     return 0
   fi
-  if command -v losetup >/dev/null 2>&1 && [ "$(id -u)" = 0 ]; then
-    active_loop=$(losetup --read-only --find --show --sector-size 4096 --sizelimit "$SLOT_SIZE" "$path" 2>/dev/null || \
-                  losetup --read-only --find --show "$path" 2>/dev/null || true)
+  if [ -x "$loop_tool" ] && [ "$(id -u)" = 0 ]; then
+    active_loop=$("$loop_tool" --read-only --find --show --sector-size 4096 --sizelimit "$SLOT_SIZE" "$path" 2>/dev/null || \
+                  "$loop_tool" --read-only --find --show "$path" 2>/dev/null || true)
     if [ -n "$active_loop" ]; then
       rc=0
       "$VERIFIER" "$active_loop" >/dev/null || rc=$?
-      losetup -d "$active_loop" 2>/dev/null || :
+      "$loop_tool" -d "$active_loop" 2>/dev/null || :
       active_loop=""
       return "$rc"
     fi
@@ -87,37 +86,84 @@ verify_image_or_blk() {
   return 1
 }
 
-# 1. Cryptographically verify candidate image BEFORE writing a single byte
+# 1. Keep the state directory locked until the second verification and stage
+# complete. Slot A is permanently immutable, even after Slot B was confirmed.
+if [ -z "$SLOT_B_DEV" ] || [ ! -f "$SLOT_B_DEV" ]; then
+  # Only regular-file fixtures may supply independent metadata. A failed
+  # bind otherwise looks indistinguishable from a first boot on Slot A.
+  if [ "$STATE_FILE" != /var/lib/spiral-ota/slot.state ] ||
+     [ -L /var/lib/spiral-ota ] ||
+     ! expected=$(cat /run/spiral-diag/ota-state-dir 2>/dev/null) ||
+     ! actual=$(stat -c '%d:%i' /var/lib/spiral-ota 2>/dev/null) ||
+     [ -z "$actual" ] || [ "$actual" != "$expected" ]; then
+    echo "OTA_STATE_BIND_REQUIRED" >&2
+    exit 65
+  fi
+  if [ "$(cat /run/spiral-diag/boot-mode 2>/dev/null)" != DISK_OVERLAY ] ||
+     ! awk 'END {exit !(NR == 1 && $0 ~ /^SLOT=a MODE=(CONFIRMED|ROLLBACK_TO_ACTIVE) TRIAL_LEFT=0 ACTIVE=a GENERATION=[1-9][0-9]*$/)}' \
+         /run/spiral-diag/ota-slot 2>/dev/null; then
+    echo "OTA_STAGE_REQUIRES_BOOT_A" >&2
+    exit 65
+  fi
+fi
+exec 9<"$(dirname "$STATE_FILE")"
+export SPIRAL_OTA_LOCK_FD9=1
+"$SLOT_TOOL" check-stage "$STATE_FILE" b "$GEN" "$TRIALS"
+target_dev="$SLOT_B_DEV"
+target_off="$SLOT_B_OFFSET"
+if [ -n "$target_dev" ] && [ -n "$SLOT_A_DEV" ] && [ "$target_dev" -ef "$SLOT_A_DEV" ]; then
+  echo "OTA_STAGE_REJECTED_IMMUTABLE_A" >&2
+  exit 68
+fi
+if [ -n "${SPIRAL_OTA_SLOT_SIZE:-}" ] && [ "$SLOT_SIZE" != "$SPIRAL_OTA_SLOT_SIZE" ]; then
+  echo "OTA_SLOT_SIZE_PROFILE_MISMATCH" >&2
+  exit 65
+fi
+case "$SLOT_SIZE" in ''|0|*[!0-9]*) usage ;; esac
+image_size=$(wc -c < "$IMG" | tr -d '[:space:]')
+[ "$image_size" = "$SLOT_SIZE" ] || { echo "OTA_IMAGE_SIZE_MISMATCH" >&2; exit 65; }
+if [ -n "$target_dev" ]; then
+  [ -z "${SPIRAL_OTA_SLOT_B_OFFSET:-}" ] || { echo "OTA_SLOT_B_PROFILE_MISMATCH" >&2; exit 65; }
+  if [ -f "$target_dev" ]; then
+    target_size=$(wc -c < "$target_dev" | tr -d '[:space:]')
+  elif [ -b "$target_dev" ]; then
+    target_size=$(blockdev --getsize64 "$target_dev")
+  else
+    echo "OTA_TARGET_SLOT_DEVICE_UNAVAILABLE slot=b" >&2
+    exit 69
+  fi
+  [ "$target_size" = "$SLOT_SIZE" ] || { echo "OTA_TARGET_SIZE_MISMATCH" >&2; exit 65; }
+elif [ -z "${SPIRAL_OTA_SLOT_B_OFFSET:-}" ] || [ "$target_off" != "$SPIRAL_OTA_SLOT_B_OFFSET" ] ||
+     [ "$PART_DEV" != "${SPIRAL_PART_DEV:-}" ] || [ "$SLOT_SIZE" != "${SPIRAL_ROOT_SIZELIMIT:-}" ] ||
+     [ "$target_off" -lt "$((SPIRAL_STATE_OFFSET + SPIRAL_STATE_LENGTH))" ] ||
+     [ "$((target_off + SLOT_SIZE))" -gt "$((SPIRAL_PART_SIZE_512B * 512))" ]; then
+  echo "OTA_SLOT_B_PROFILE_MISMATCH" >&2
+  exit 65
+fi
+
+# 2. Cryptographically verify the candidate before writing a single byte.
 verify_image_or_blk "$IMG" || { echo "OTA_REJECTED_SIGNATURE_OR_HASH" >&2; exit 77; }
 
-# 2. Determine currently active slot and choose inactive target slot
-cur_status=$("$SLOT_TOOL" status "$STATE_FILE")
-active=$(printf '%s\n' "$cur_status" | sed -n 's/.*ACTIVE_SLOT=\([ab]\).*/\1/p')
-case "$active" in
-  a) target=b; target_dev="$SLOT_B_DEV"; target_off="$SLOT_B_OFFSET" ;;
-  b) target=a; target_dev="$SLOT_A_DEV"; target_off="$SLOT_A_OFFSET" ;;
-  *) echo "OTA_INVALID_ACTIVE_SLOT" >&2; exit 65 ;;
-esac
-
 # 3. Stream verified image strictly to the inactive slot and flush, then re-verify on disk
-if [ -n "$target_dev" ] && [ -e "$target_dev" ]; then
+if [ -n "$target_dev" ]; then
+  [ -e "$target_dev" ] || exit 69
   dd if="$IMG" of="$target_dev" bs=1048576 conv=notrunc,fsync status=none
   sync
-  verify_image_or_blk "$target_dev" || { echo "OTA_POST_WRITE_VERIFY_FAILED slot=$target" >&2; exit 77; }
-elif [ -n "$PART_DEV" ] && [ -b "$PART_DEV" ] && [ -n "$target_off" ] && command -v losetup >/dev/null 2>&1; then
-  active_loop=$(losetup --find --show --sector-size 4096 --offset "$target_off" --sizelimit "$SLOT_SIZE" "$PART_DEV")
+  verify_image_or_blk "$target_dev" || { echo "OTA_POST_WRITE_VERIFY_FAILED slot=b" >&2; exit 77; }
+elif [ -n "$PART_DEV" ] && [ -b "$PART_DEV" ] && [ -n "$target_off" ] && [ -x "$loop_tool" ]; then
+  active_loop=$("$loop_tool" --find --show --sector-size 4096 --offset "$target_off" --sizelimit "$SLOT_SIZE" "$PART_DEV")
   dd if="$IMG" of="$active_loop" bs=1048576 conv=notrunc,fsync status=none
   sync
-  losetup -d "$active_loop"
+  "$loop_tool" -d "$active_loop"
   active_loop=""
-  active_loop=$(losetup --read-only --find --show --sector-size 4096 --offset "$target_off" --sizelimit "$SLOT_SIZE" "$PART_DEV")
-  "$VERIFIER" "$active_loop" >/dev/null || { echo "OTA_POST_WRITE_VERIFY_FAILED slot=$target" >&2; exit 77; }
-  losetup -d "$active_loop"
+  active_loop=$("$loop_tool" --read-only --find --show --sector-size 4096 --offset "$target_off" --sizelimit "$SLOT_SIZE" "$PART_DEV")
+  "$VERIFIER" "$active_loop" >/dev/null || { echo "OTA_POST_WRITE_VERIFY_FAILED slot=b" >&2; exit 77; }
+  "$loop_tool" -d "$active_loop"
   active_loop=""
 else
-  echo "OTA_TARGET_SLOT_DEVICE_UNAVAILABLE slot=$target" >&2
+  echo "OTA_TARGET_SLOT_DEVICE_UNAVAILABLE slot=b" >&2
   exit 69
 fi
 
 # 4. Atomically stage target slot with anti-rollback generation check and trial budget
-"$SLOT_TOOL" stage "$STATE_FILE" "$target" "$GEN" "$TRIALS"
+"$SLOT_TOOL" stage "$STATE_FILE" b "$GEN" "$TRIALS"

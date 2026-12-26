@@ -1,28 +1,27 @@
 # Wi-Fi Remote Signed A/B Root OTA & Automatic Rollback
 
-SpiralGalaxy supports unattended, cable-free rootfs upgrades via an atomic A/B slot state machine (`verifiers/spiral-ota-slot.c`) paired with offline Ed25519 + streaming SHA-256 verification (`SPGROOT1`).
+On ports that reserve Slot B, SpiralGalaxy can install a signed rootfs from Slot A into B and revert an unconfirmed trial on a subsequent boot. Slot A remains the immutable recovery root. An installation that has confirmed B **cannot perform another in-place rootfs upgrade** with this layout. A further generation requires a separately qualified recovery or migration procedure. Keep the kernel write window unchanged.
 
-## Partition Layout
+## Partition layout
 
-Inside audited `USERDATA`:
-- **Slot A**: `[0, 768 MiB + 4 KiB)` — Primary immutable read-only Debian rootfs (`SPGROOT1`), permanently outside the kernel SCSI write window
-- **Bounded Writable Overlay**: `[1 GiB, 9 GiB)` — Persistent `8 GiB` ext4 overlay state + atomic `/var/lib/spiral-ota/slot.state` (bind-mounted from `/run/spiral-private/persist-state/ota/slot.state`)
-- **Slot B**: `[9 GiB, 9 GiB + 768 MiB + 4 KiB)` — Secondary sealed read-only Debian rootfs (`SPGROOT1`) inside the bounded `[9 GiB, 10 GiB)` OTA bay
+| Region inside USERDATA | Offset | Extent |
+|---|---|---|
+| Slot A | 0 | 768 MiB + 4 KiB, permanently read-only |
+| Persistent ext4 overlay | 1 GiB | 8 GiB, ends before Slot B |
+| Slot B | 9 GiB | 768 MiB + 4 KiB image inside a reserved 1 GiB bay |
 
-## Fail-Closed Upgrade Lifecycle
+The early runtime stores OTA metadata at `/run/spiral-private/persist-state/ota/slot.state`. The server sees the same directory under `/var/lib/spiral-ota`. The apply and confirm helpers, state tool and early runtime should be updated together.
 
-1. **Stage (`spiral-ota-apply`)**:
-   - Cryptographically verifies the candidate image with `spiral-verify-storage-root` (attached read-only via loopback) **before writing a single byte**.
-   - Streams the verified image strictly to the **inactive** slot (`b` if `a` is active, or vice versa) with `conv=notrunc,fsync`.
-   - Re-verifies the written inactive slot directly on a read-only loopback slice of block storage.
-   - Calls `spiral-ota-slot stage <state_file> <target_slot> <generation> <trials>`, rejecting downgrades (`generation <= current`) and active-slot overwrites.
-2. **Trial Boot (`spiral-ota-slot select`)**:
-   - On the next cold boot, early init (`spiral-autostart-from-userdata`) verifies the persistent state ext4 UUID read-only, replays its JBD2 journal cleanly, and runs `spiral-ota-slot select` **before** mounting the lower rootfs.
-   - If `PENDING_SLOT` is set and `TRIAL_LEFT > 0`, `spiral-ota-slot` atomically decrements `TRIAL_LEFT` (`tmp` + `fsync` + `rename`) and boots the candidate slot in `MODE=TRIAL`. If Slot B fails Ed25519/SHA-256 verification or profile validation, early init immediately falls back to immutable Slot A (`MODE=FALLBACK_SLOT_B_ERR_*`).
-3. **Confirm (`spiral-ota-confirm`)**:
-   - Once the trial boot achieves `DISK_OVERLAY` and loopback health `SPIRAL_DEBIAN_OK` (exposed read-only inside Debian via `/run/spiral-diag` and `/run/spiral-loopback-content`), `spiral-ota-confirm` promotes `PENDING_SLOT → ACTIVE_SLOT` and clears `TRIAL_LEFT=0`.
-4. **Automatic Rollback**:
-   - If the trial image fails `SPGROOT1` verification, panics, or loses networking so `spiral-ota-confirm` never runs, `TRIAL_LEFT` reaches `0`. On the following reboot, `spiral-ota-slot select` emits `MODE=ROLLBACK_TO_ACTIVE`, clears `PENDING_SLOT`, and boots the previous known-good slot automatically — **zero USB cable or Download Mode intervention required**.
+## Upgrade lifecycle
+
+1. **Preflight and stage.** `spiral-ota-apply` locks the state directory for the whole operation. `spiral-ota-slot check-stage` verifies that A is active, no trial is pending, the generation increases and the trial budget is 1–3. The image must match the configured slot size exactly. The apply helper checks the signed image, writes only to B and rechecks the on-disk image through a read-only loop device. Only then does `stage` repeat the state checks and commit the pending generation. A generation 3 request after confirming B at generation 2 exits before any image write. An interrupted transfer before staging leaves A selected.
+2. **Trial boot.** After checking the ext4 state UUID and replaying its journal, early init runs `spiral-ota-slot select`. This records `TRIAL_SELECTED=1` and decrements the budget before attempting B. A failure to activate B causes immediate fallback to A. Init records the actual boot outcome in `/run/spiral-diag/ota-slot`.
+3. **Confirm.** Run `spiral-ota-confirm` on the trial boot. It requires `DISK_OVERLAY` and a loopback health token of `SPIRAL_ROOTFS_OK` or `SPIRAL_DEBIAN_OK`. The state tool compares the exact boot record against the selected trial's slot, mode, remaining attempts, active slot and generation. A missing record, stale attempt, or A fallback leaves the state unchanged. The last trial can still succeed with `TRIAL_LEFT=0`. The periodic `ota-slot-live` status cannot establish which root booted.
+4. **Rollback.** If the last trial goes unconfirmed, the next `select` clears the pending state and picks A. This requires another boot. A fresh B candidate can be staged after rollback. Legacy five-field state files remain readable, but confirmation requires a selection recorded by the updated tool.
+
+## Offline validation
+
+`python3 -m unittest discover -s tests -p test_ota_ab.py -v` compiles the C state tool locally and exercises the helpers with temporary files. It covers late and mismatched confirmations, fallback, locking, invalid sizes and budgets, and refusal of another update after B becomes active. The historical hardware results below predate these checks.
 
 ## Live Physical Hardware Verification (`SM-G955N` `r31`, `BOOT_COUNT 16 → 21`)
 

@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>SpiralGalaxy — Self-Healing Physical Multi-Phone Linux ARM64 Clusters</title>
-  <meta name="description" content="Self-healing physical multi-phone, multi-SoC Linux ARM64 clusters on retired mobile silicon: surviving peers serve HTTP 200 with 0% downtime during power/Wi-Fi outages, returning nodes auto-rejoin WireGuard and Podman LB with 100% data integrity across 20 ARM64 Linux distros.">
+  <meta name="description" content="SpiralGalaxy turns retired phones into ARM64 Linux servers. See the three-phone cluster trial, reboot and Wi-Fi recovery samples and 20 Linux build profiles.">
   <meta property="og:title" content="SpiralGalaxy — Self-Healing Physical Multi-Phone Linux ARM64 Clusters">
-  <meta property="og:description" content="Live 3-phone physical cluster (Exynos 8895 + Exynos 2100 Open5GS 5GC + Snapdragon 865): ~37 s cold-reboot auto-rejoin, ≤ 1 s Wi-Fi auto-reconnect, 0% peer downtime, 20 ARM64 Linux distros.">
+  <meta property="og:description" content="Three ARM64 Linux phones in a WireGuard mesh. Both peers answered 14 of 14 probes during the planned S20 Ultra reboot.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://spiral-galaxy.develicit.dev/">
   <meta property="og:image" content="https://spiral-galaxy.develicit.dev/assets/s8plus-r29-telemetry.png">
@@ -54,7 +54,7 @@
   <main id="main-content">
     <section id="top" class="hero">
       <div class="container hero-inner">
-        <p class="eyebrow">Open-Source · GPL-2.0 / MIT · Mainline Linux 6.18 / 7.3 &amp; GKI 6.12 · 20 ARM64 Distros</p>
+        <p class="eyebrow">Open-Source · GPL-2.0-only · Mainline Linux 6.18 / 7.3 &amp; GKI 6.12 · 20 ARM64 Build Profiles</p>
         <img
           class="hero-logo"
           src="assets/spiral-galaxy-logo.png"
@@ -65,7 +65,7 @@
         >
         <h1>Self-healing physical Linux ARM64 clusters built from retired smartphones.</h1>
         <p class="hero-lead">
-          SpiralGalaxy is not a single-phone Linux boot demo. Three physical smartphones across Exynos 8895, Exynos 2100, and Snapdragon 865 run mainline Linux simultaneously — when a node loses power or Wi-Fi, surviving peers keep serving requests with 0% downtime, and the returning phone automatically rejoins the encrypted WireGuard mesh and Podman load balancer with 100% data integrity across 20 ARM64 Linux distributions.
+          Three phones running mainline Linux share traffic over an encrypted WireGuard mesh. During a planned Galaxy S20 Ultra reboot, the S8+ and S21 each answered 14 of 14 probes. The returning phone rejoined the mesh and load balancer automatically.
         </p>
 
         <div class="hero-actions">
@@ -77,14 +77,14 @@
         <dl class="kpi-grid" aria-label="Verified Physical Cluster Highlights">
           <div class="kpi-card">
             <dt>Live 3-Phone HA Cluster</dt>
-            <dd><strong>S8+ ↔ S21 ↔ S20U</strong><span>Exynos 8895/2100 + SD865 · 0% peer downtime</span></dd>
+            <dd><strong>S8+ ↔ S21 ↔ S20U</strong><span>Exynos 8895/2100 + SD865 · 14/14 peer probes</span></dd>
           </div>
           <div class="kpi-card">
             <dt>Zero-Touch Auto-Rejoin</dt>
-            <dd><strong>~37 s / ≤ 1 s</strong><span>Cold reboot / Wi-Fi drop · 100% canary intact</span></dd>
+            <dd><strong>44 s / ≤ 1 s</strong><span>Reboot command to first recovery sample / Wi-Fi carrier return</span></dd>
           </div>
           <div class="kpi-card">
-            <dt>20 ARM64 Linux OSes</dt>
+            <dt>20 ARM64 OS Profiles</dt>
             <dd><strong>8 Pkg Managers</strong><span>Debian 12/13, Ubuntu, Alpine musl, Rocky, SUSE</span></dd>
           </div>
           <div class="kpi-card">
@@ -108,8 +108,8 @@
             <p>UFS storage boots strictly read-only. <code>spiralctl</code> deterministically renders <code>spiral-write-window.h</code> so the kernel SCSI driver rejects every write outside the bounded persistent window — protecting <code>BOOTLOADER</code>, <code>EFS</code>, <code>MODEM</code>, and Slot A.</p>
           </article>
           <article class="pillar-card">
-            <h3>20-Distro Multi-OS &amp; A/B OTA</h3>
-            <p>Every boot verifies the sealed ARM64 Linux rootfs (<code>SPGROOT1</code>) with Ed25519 + streaming SHA-256 across <code>glibc</code> and <code>musl</code> (Debian 12/13, Ubuntu, Alpine, Rocky, Fedora, openSUSE, Arch, Void, Gentoo, NixOS). Unconfirmed OTA trials auto-roll back to Slot A.</p>
+            <h3>Linux Profiles &amp; A/B OTA</h3>
+            <p>Choose from 20 build profiles. Component tests cover five distributions on the S20 Ultra. On ports with a reserved slot B, unconfirmed trials roll back to immutable slot A. Further in-place updates after B confirmation are unsupported.</p>
           </article>
           <article class="pillar-card">
             <h3>True 24/7 Hardware Safety</h3>
@@ -170,7 +170,7 @@
                 <td>Mainline <code>6.18</code> (<code>r13-sctp</code>)</td>
                 <td><code>8 GiB</code> overlay</td>
                 <td><span class="badge badge-hw">hardware-verified</span></td>
-                <td>Live 3-phone cluster node (<code>10.77.0.3</code>), <code>~37 s</code> cold-reboot &amp; <code>≤ 1 s</code> Wi-Fi auto-rejoin, live <code>NGSetupResponse</code> &amp; <code>GTP-U Echo</code> w/ S21, <code>4.35 GB/s</code> SHA-256</td>
+                <td>Live 3-phone cluster node (<code>10.77.0.3</code>), <code>44 s</code> from reboot command to first recovery sample &amp; <code>≤ 1 s</code> to restore Wi-Fi carrier, live <code>NGSetupResponse</code> &amp; <code>GTP-U Echo</code> w/ S21, <code>4.35 GB/s</code> SHA-256</td>
               </tr>
               <tr data-status="hardware-verified">
                 <th scope="row">Google Pixel 10 (<code>frankel</code>)<br><code>google/GLOBAL/PIXEL-10</code></th>
@@ -186,7 +186,7 @@
                 <td>Mainline <code>6.18</code></td>
                 <td><code>8 GiB</code> overlay</td>
                 <td><span class="badge badge-vm">vm-verified</span></td>
-                <td>Zero-hardware CI/developer reference: 3 cold boots, 768 MiB Ed25519 verify, tamper &amp; OOB reject, A/B OTA rollback</td>
+                <td>Virtual component tests for disk geometry, three boots and optional image and OTA state checks</td>
               </tr>
               <tr data-status="other">
                 <th scope="row">Lenovo Tab P11 (2nd Gen)<br><code>lenovo/GLOBAL/TB350FU</code></th>
@@ -253,27 +253,27 @@
                         <td>Exynos 8895 · <code>6.18 r31</code> (Slot B)</td>
                         <td><code>10.77.0.1/24</code> · HA LB, Prometheus, Podman</td>
                         <td><strong>0.00 mA</strong> buck-bypass (<code>0x14↔0x15</code>) · SoC <code>50–51 °C</code></td>
-                        <td><code>14/14</code> reachable (<strong>0% downtime</strong>) during S20U reboot; served <code>HTTP 200</code> solo during peer outages</td>
+                        <td>Reachable in <code>14/14</code> reboot samples. Returned <code>HTTP 200</code> on 4/4 requests during the Wi-Fi test.</td>
                       </tr>
                       <tr>
                         <th scope="row">Galaxy S21 5G<br><code>SM-G991N</code></th>
                         <td>Exynos 2100 · <code>7.3-rc5 r3</code></td>
                         <td><code>10.77.0.2/24</code> · <strong>12-container Open5GS 5GC</strong> + HA LB</td>
                         <td><code>ICL 900 mA</code> · Bat <code>34.5 °C</code> · SoC <code>64–65 °C</code> · <strong>4.39 GB/s</strong> SHA-256</td>
-                        <td><code>14/14</code> reachable (all 13 containers uninterrupted); answered live inter-phone <code>NGSetupResponse</code> (<code>gnb 1</code>) &amp; <code>GTP-U Echo</code></td>
+                        <td><code>14/14</code> reachable with 13 containers observed. Answered live inter-phone <code>NGSetupResponse</code> (<code>gnb 1</code>) &amp; <code>GTP-U Echo</code></td>
                       </tr>
                       <tr>
                         <th scope="row">Galaxy S20 Ultra<br><code>SM-G988N</code></th>
                         <td>Snapdragon 865 · <code>6.18 r13-sctp</code></td>
                         <td><code>10.77.0.3/24</code> · 5G RAN/SCTP Node + HA LB</td>
                         <td><code>ICL 525 mA</code> · Bat <code>30.8 °C</code> · SoC <code>39.5–41.8 °C</code> · <strong>4.35 GB/s</strong> SHA-256</td>
-                        <td><strong>~37 s</strong> cold-reboot auto-rejoin (new <code>BOOT_ID</code>, <code>4/4</code> services, 6/6 3-node LB) · <strong>≤ 1 s</strong> Wi-Fi auto-reconnect · <strong>100% canary SHA-256</strong></td>
+                        <td><strong>44 s</strong> after the reboot command, 37 s from first missed probe to recovery sample. New <code>BOOT_ID</code>, 4/4 services, 6/6 requests and ≤ 1 s to restore carrier in the separate Wi-Fi test.</td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
                 <p class="panel-note">
-                  Every physical phone passed persistent canary verification (<code>canary_intact=true</code>) across live Wi-Fi blackout and cold power-cycle drills with zero manual intervention.
+                  The report records matching canary hashes. Sampling covers the observed requests and files only.
                   <a href="https://github.com/Jeon1691/spiral-galaxy/blob/main/docs/HOMELAB-RESILIENCE-REPORT-20261226.md" rel="noopener">Full 3-Phone Resilience Report →</a>
                 </p>
               </div>
@@ -427,7 +427,7 @@
     <section id="quickstart" class="section section-alt" aria-labelledby="quickstart-heading">
       <div class="container">
         <h2 id="quickstart-heading">Offline Verification &amp; Reproducible Builder</h2>
-        <p class="section-sub">Validate the Rust catalog, all device port profiles, C verifiers, Python pipeline, and QEMU ARM64 qualification locally — zero phone hardware required.</p>
+        <p class="section-sub">Check the Rust catalog, device profiles, Python pipeline and QEMU dry run without a phone. Cache the locked Cargo dependencies before going offline.</p>
 
         <div class="code-grid">
           <article class="code-card">
@@ -437,11 +437,11 @@ cd spiral-galaxy
 
 # Rust catalog, CLI &amp; declarative port validation
 cargo test --locked --workspace
-for p in devices/*/*/port.json; do
+for p in devices/*/*/port.json devices/*/*/port.qemu-scaffold.json; do
   cargo run --locked -p spiral-cli -- port validate "$p"
 done
 
-# Python unit tests (69 tests), 20-distro catalog &amp; QEMU scaffold dry-run
+# Python unit tests, 20 OS profiles &amp; QEMU scaffold dry-run
 python3 -m unittest discover -s tests -v
 python3 tools/build_rootfs.py list
 python3 tools/run_qemu_scaffold.py --port devices/qemu/arm64-virt/port.json --mode dry-run</code></pre>

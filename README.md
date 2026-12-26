@@ -8,7 +8,7 @@
   <strong>Self-healing physical multi-phone, multi-SoC Linux ARM64 server clusters — no Android userland, fail-closed storage guard, autonomous outage recovery.</strong>
 </p>
 
-**SpiralGalaxy** is not a single-phone Linux boot demo. It turns retired mobile silicon across vendors and SoCs into a **live, fault-tolerant physical ARM64 Linux cluster** where surviving nodes keep serving requests when a phone loses power or Wi-Fi, and the returning node automatically rejoins the encrypted WireGuard mesh, Podman load balancer, and telemetry federation with zero data loss — supporting **20 ARM64 Linux distributions** (**Debian 12/13/sid, Devuan, Ubuntu, Alpine musl, Fedora, Rocky, Alma, openSUSE, Arch, Void, Gentoo, NixOS**, or custom rootfses).
+**SpiralGalaxy** turns retired smartphones into ARM64 Linux servers. In a three-phone trial the surviving peers answered all sampled probes while the Galaxy S20 Ultra rebooted. The returning phone automatically rejoined WireGuard and the Podman load balancer. The project provides [20 ARM64 rootfs build profiles](docs/MULTI-OS-ROOTFS.md). Hardware results are scoped to the device, OS and workload in each qualification report.
 
 ---
 
@@ -24,8 +24,8 @@ flowchart LR
     S8 <-->|"Encrypted wg0"| S21
     S21 <-->|"wg0 + 3GPP NGAP/GTP-U"| S20
     S8 <-->|"Encrypted wg0"| S20
-    S20 -.->|"Power / Wi-Fi Drop"| FAIL["Peers keep serving HTTP 200 (0% downtime)"]
-    FAIL -.->|"Auto-Boot (37s) / Wi-Fi (1s)"| HEAL["Auto-rejoin wg0 + 3-node LB + 100% canary SHA-256"]
+    S20 -.->|"Reboot / Wi-Fi disconnect"| FAIL["Each peer reachable in 14/14 reboot samples"]
+    FAIL -.->|"44 s after reboot command / Wi-Fi carrier ≤ 1 s"| HEAL["Mesh and load balancer rejoined"]
 ```
 
 | Physical Node | SoC / Mainline Kernel | Live Cluster Role | Wall Power & Thermal (81 Live Samples) |
@@ -38,11 +38,13 @@ flowchart LR
 
 | Real Fault Test on Physical Silicon | Surviving Cluster Behavior | Returning Node Auto-Heal | Persistent Data Integrity |
 |---|---|---|---|
-| **Cold Power-Cycle (`sync; /sbin/reboot` on S20 Ultra)** | S8+ & S21 stayed `14/14` reachable (**0% downtime**, all 13 S21 containers incl. Open5GS uninterrupted) | Autonomously booted back in **`~37 s`** (new `BOOT_ID`), auto-started `4/4` services + Podman + `wg0`, rejoined **6/6** 3-phone round-robin (`SM-G988N → SM-G955N → SM-G991N`) | **`canary_intact=true`** (`SHA-256` 100% byte-identical across all 3 phones) |
+| **Planned reboot of S20 Ultra** | S8+ and S21 each responded to 14/14 probes. The collector observed 13 containers on S21. | First recovery sample **44 s after the command**, 37 s after the first missed probe. New boot ID, 4/4 services and 6/6 load-balanced requests. | The report records matching canary hashes on all three phones. |
 | **12 s 802.11 Wi-Fi Blackout (6× `iw disconnect` on S20 Ultra)** | S8+ `:8089/cluster` served **`HTTP 200` (4/4)** throughout outage | `wpa_supplicant` restored carrier in **`≤ 1 s`**, renewed both `wg0` handshakes, resumed **6/6** 3-node LB with zero manual commands | **`canary_intact=true`** (`SHA-256` unchanged) |
-| **Battery-Only Cold Boot (B3, Host USB Unplugged)** | Peer Caddy gateway served 100% traffic during reboot | Autonomous Wi-Fi boot with pre-pinned host keys & automatic `wg0` + Caddy LB heal on S8+, S20 Ultra, S21, and Pixel 10 | Sealed `SPGROOT1` + bounded overlay verified (`FIXTURE_SHA256` exact) |
+| **Battery-only cold boot (B3, host USB unplugged)** | Device boot qualification | Autonomous Wi-Fi boot with pre-pinned host keys on S8+, S20 Ultra, S21 and Pixel 10 | Sealed `SPGROOT1` and bounded overlay fixture checked |
 | **Inter-Phone 3GPP 5G SA Signaling (S20 Ultra ↔ S21)** | Full-mesh encrypted `wg0` (`5.1 ms` min RTT, `0%` loss) | Real **`NGSetupRequest → NGSetupResponse`** (`amfName=spiral-amf0`, `gnb 1`) over kernel SCTP `:38412` + **`GTP-U Echo`** `:2152` decoded in `tshark` | Subscriber `001010000000001` persisted in MongoDB 7 |
 
+> These samples describe a planned reboot and a Wi-Fi interruption. They do not establish continuous uptime, sudden power-loss recovery or integrity of every application file.
+>
 > **Full Evidence Reports**: [3-Phone Wall-Power, Thermal & Outage-Recovery Report](docs/HOMELAB-RESILIENCE-REPORT-20261226.md) · [S21 Qualification & HA Cluster](docs/G991N-QUALIFICATION-20261225.md) · [Open5GS 5GC + SDR/Baseband Lab](docs/OPEN5GS-SDR-BASEBAND-LAB.md) · [20-Distro Multi-OS Guide](docs/MULTI-OS-ROOTFS.md)
 >
 > **Website & Artifacts**: **[spiral-galaxy.develicit.dev](https://spiral-galaxy.develicit.dev)** · **[English GitHub Wiki](https://github.com/Jeon1691/spiral-galaxy/wiki)** · `docker pull ghcr.io/jeon1691/spiral-galaxy-builder:latest`
@@ -111,7 +113,7 @@ SpiralGalaxy strictly separates **manufacturer-agnostic shared components** from
 |---|---|
 | [`catalog/ports/`](catalog/ports/) | Read-only per-manufacturer device inventory (`catalog-only`, `external-report`, `hardware-verified`) |
 | [`crates/spiral-catalog/`](crates/spiral-catalog/) | Vendor-agnostic Rust catalog & `PortProfile` schema validator + `spiral-write-window.h` / `spiral-device.conf` generator |
-| [`crates/spiral-cli/`](crates/spiral-cli/) | `spiralctl` CLI (`catalog list/lookup`, `port validate/generate-header/render-conf`) |
+| [`crates/spiral-cli/`](crates/spiral-cli/) | `spiralctl` CLI (`catalog list/lookup`, `port validate/render/generate-header/render-conf`) |
 | [`crates/spiral-arm64-smoke/`](crates/spiral-arm64-smoke/) | Generic ARM64 hardware/VM identity smoke probe (reads `/etc/spiral-device.conf` or CLI target flags) |
 | [`runtime/initramfs-common/`](runtime/initramfs-common/) | Shared hardened early-userspace init, partition audit, sealed rootfs mount, bounded overlay with seamless auto-resize, Debian server bootstrap (`spiral-debian-server`, `spiral-udhcpc.script`, `spiral-service`, `/etc/spiral/autostart.d`), GKI boot-option module loader (`spiral-load-mod-opts`), 24/7 battery guard (`spiral-battery-guard`), and SSH supervisor driven by `/etc/spiral-device.conf` |
 | [`runtime/drm-ui/`](runtime/drm-ui/) | Optional zero-dependency Linux DRM/KMS & `fbdev` 5-tab touch dashboard (`STATUS`, `SVCS`, `LOGS`, `NET`, `POWER`), live sparklines, AMOLED software dimmer, 120-line console, sticky summary header, and OLED burn-in sleep (`spiral-drm-ui` v2) |
@@ -144,7 +146,9 @@ To add a new device port without touching shared Rust, C, or initramfs code, fol
 
 ## Quick Verification (No Hardware Required)
 
-All host unit tests, catalog checks, and device port validations run offline on Linux or macOS without any physical device attached:
+The checks below run without a connected phone. Install a current stable Rust toolchain, Python 3.10+, a C compiler and OpenSSL with development headers. Run `cargo fetch --locked` once to cache dependencies for offline use. The Python release planner calls the Rust renderer via offline Cargo or a matching prebuilt `SPIRALCTL` executable.
+
+**Existing ports** must declare `storage.state_length_bytes`. Review the [storage layout and migration notes](runtime/README.md) before regenerating any deployment. The S8+ and S21 profiles reserve 8 GiB for state and a separate 1 GiB for slot B. The current [OTA policy](docs/OTA-AB-ARCHITECTURE.md) keeps slot A immutable and rejects further in-place updates after B is confirmed.
 
 ```bash
 # 1. Rust formatting & workspace tests (spiral-catalog + spiral-cli + spiral-arm64-smoke)
@@ -153,7 +157,7 @@ cargo test --locked --workspace
 
 # 2. List catalog and validate every registered device port profile via spiralctl
 cargo run --locked -p spiral-cli -- catalog list
-for port in devices/*/*/port.json; do
+for port in devices/*/*/port.json devices/*/*/port.qemu-scaffold.json; do
   cargo run --locked -p spiral-cli -- port validate "$port"
 done
 

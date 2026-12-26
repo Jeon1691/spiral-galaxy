@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -eu
 export PATH=/usr/sbin:/usr/bin:/bin
+# BusyBox ash may prefer its built-in losetup, which lacks --sizelimit.
+loop_tool=/usr/sbin/losetup
+[ -x "$loop_tool" ] || loop_tool=/sbin/losetup
 umask 077
 [ -r /etc/spiral-device.conf ] || exit 63
 . /etc/spiral-device.conf
@@ -29,41 +32,65 @@ ota_sel="SLOT=a MODE=CONFIRMED TRIAL_LEFT=0 ACTIVE=a GENERATION=1"
 chosen_slot="a"
 slot_a_off="${SPIRAL_OTA_SLOT_A_OFFSET:-0}"
 slot_b_off="${SPIRAL_OTA_SLOT_B_OFFSET:-}"
-if [ -n "$slot_b_off" ] && [ -x /usr/bin/spiral-ota-slot ] && [ -n "${SPIRAL_STATE_OFFSET:-}" ] && [ -n "${SPIRAL_STATE_LENGTH:-}" ]; then
+if [ -n "$slot_b_off" ]; then
+  [ "$slot_b_off" -ge "$((SPIRAL_STATE_OFFSET + SPIRAL_STATE_LENGTH))" ] &&
+    [ "${SPIRAL_OTA_SLOT_SIZE:-0}" -eq "$SPIRAL_ROOT_SIZELIMIT" ] &&
+    [ "$slot_b_off" -le "$((SPIRAL_PART_SIZE_512B * 512 - SPIRAL_ROOT_SIZELIMIT))" ] ||
+    fallback OTA_LAYOUT_MISMATCH
+fi
+# Only a successful select (including ENOENT on a fresh state directory)
+# permits a writable boot. Recover on immutable A without reusing its overlay
+# when metadata could not be read, locked, updated or validated.
+ota_error=
+select_ota() {
+  state_dir="$probe_dir/ota"
+  [ ! -L "$state_dir" ] && busybox mkdir -m 0700 -p "$state_dir" || return 65
+  state_file="$state_dir/slot.state"
+  [ ! -L "$state_file" ] && { [ ! -e "$state_file" ] || [ -f "$state_file" ]; } || return 65
+  sel_out=$(/usr/bin/spiral-ota-slot select "$state_file") || return "$?"
+  printf '%s\n' "$sel_out" | busybox awk '
+    END {exit !(NR == 1 && $0 ~ /^SLOT=[ab] MODE=(CONFIRMED|TRIAL|ROLLBACK_TO_ACTIVE) TRIAL_LEFT=[0-3] ACTIVE=[ab] GENERATION=[1-9][0-9]*$/)}
+  ' || return 65
+  chosen_slot=${sel_out#SLOT=}
+  chosen_slot=${chosen_slot%% *}
+  ota_sel=$sel_out
+}
+if [ -n "$slot_b_off" ]; then
+  ota_error=STATE_UNAVAILABLE
   probe_dir="$private/ota-probe"
   busybox mkdir -m 0700 -p "$probe_dir"
   probe_ro_ok=0
-  probe_loop=$(losetup --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV" 2>/dev/null || true)
+  probe_loop=$("$loop_tool" --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV" 2>/dev/null || true)
   if [ -n "$probe_loop" ]; then
     if /usr/sbin/blkid "$probe_loop" 2>/dev/null | busybox grep -q "UUID=\"${SPIRAL_STATE_UUID}\"" && \
        mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$probe_loop" "$probe_dir" 2>/dev/null; then
       if busybox grep -qx spiral-state-v1 "$probe_dir/.spiral-state" 2>/dev/null; then
         probe_ro_ok=1
       fi
-      busybox umount "$probe_dir" 2>/dev/null || :
+      busybox umount "$probe_dir" 2>/dev/null || fallback OTA_PROBE_UNMOUNT_FAILED
     fi
-    losetup -d "$probe_loop" 2>/dev/null || :
+    "$loop_tool" -d "$probe_loop" 2>/dev/null || fallback OTA_PROBE_DETACH_FAILED
   fi
-  if [ "$probe_ro_ok" = 1 ] && /usr/bin/spiral-data-toggle enable 2>/dev/null; then
-    rw_loop=$(losetup --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV" 2>/dev/null || true)
+  if [ "$probe_ro_ok" = 1 ] && [ -x /usr/bin/spiral-ota-slot ] &&
+     /usr/bin/spiral-data-toggle enable "$SPIRAL_PART_DEV" 2>/dev/null; then
+    cleanup_ok=1
+    rw_loop=$("$loop_tool" --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV" 2>/dev/null || true)
     if [ -n "$rw_loop" ]; then
       if mount -t ext4 -o rw,nosuid,nodev,noexec "$rw_loop" "$probe_dir" 2>/dev/null; then
-        if [ -f "$probe_dir/ota/slot.state" ] && [ ! -L "$probe_dir/ota/slot.state" ]; then
-          sel_out=$(/usr/bin/spiral-ota-slot select "$probe_dir/ota/slot.state" 2>/dev/null || true)
-          busybox sync
-          sel_slot=$(printf '%s\n' "$sel_out" | busybox sed -n 's/^SLOT=\([ab]\).*/\1/p')
-          if [ "$sel_slot" = "a" ] || [ "$sel_slot" = "b" ]; then
-            chosen_slot="$sel_slot"
-            ota_sel="$sel_out"
-          fi
+        if busybox grep -qx spiral-state-v1 "$probe_dir/.spiral-state"; then
+          if select_ota; then ota_error=; else ota_error="SELECT_FAILED_$?"; fi
         fi
-        busybox umount "$probe_dir" 2>/dev/null || :
+        busybox umount "$probe_dir" 2>/dev/null || cleanup_ok=0
       fi
-      losetup -d "$rw_loop" 2>/dev/null || :
+      "$loop_tool" -d "$rw_loop" 2>/dev/null || cleanup_ok=0
     fi
-    /usr/bin/spiral-data-toggle disable 2>/dev/null || :
+    /usr/bin/spiral-data-toggle disable "$SPIRAL_PART_DEV" 2>/dev/null || fallback OTA_RELOCK_FAILED
+    [ "$cleanup_ok" = 1 ] || fallback OTA_PROBE_CLEANUP_FAILED
   fi
   busybox rmdir "$probe_dir" 2>/dev/null || :
+  if [ -n "$ota_error" ]; then
+    ota_sel="SLOT=a MODE=RECOVERY_${ota_error} ACTIVE=unknown GENERATION=unknown"
+  fi
 fi
 
 activate_slot() {
@@ -72,12 +99,12 @@ activate_slot() {
   else
     off="$slot_a_off"
   fi
-  l_dev=$(losetup --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$off" --sizelimit "$SPIRAL_ROOT_SIZELIMIT" "$SPIRAL_PART_DEV") || return 74
+  l_dev=$("$loop_tool" --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$off" --sizelimit "$SPIRAL_ROOT_SIZELIMIT" "$SPIRAL_PART_DEV") || return 74
   if /usr/bin/spiral-activate-sealed-root "$l_dev"; then
     return 0
   else
     rc=$?
-    losetup -d "$l_dev" 2>/dev/null || :
+    "$loop_tool" -d "$l_dev" 2>/dev/null || :
     return "$rc"
   fi
 }
@@ -103,7 +130,9 @@ else
   fi
 fi
 
-if /usr/bin/spiral-try-persistent-overlay; then
+if [ -n "$ota_error" ]; then
+    status "DISK_DEBIAN_AND_PROFILE_READY_READ_ONLY_OTA_${ota_error}"
+elif /usr/bin/spiral-try-persistent-overlay; then
     status DISK_DEBIAN_PROFILE_AND_BOUNDED_OVERLAY_READY
 else
     status DISK_DEBIAN_AND_PROFILE_READY_READ_ONLY

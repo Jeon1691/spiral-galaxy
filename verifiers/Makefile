@@ -3,7 +3,7 @@ CROSS_COMPILE ?= aarch64-linux-gnu-
 CC := $(CROSS_COMPILE)gcc
 STRIP := $(CROSS_COMPILE)strip
 CFLAGS := -O2 -Wall -Wextra -Werror
-LDFLAGS_STATIC := -static -lcrypto
+STATIC_CRYPTO_LIBS ?= -lcrypto
 
 BINS := \
 	spiral-verify-storage-root \
@@ -24,19 +24,19 @@ release-pub.h:
 	@exit 1
 
 spiral-verify-storage-root: verify-sealed-root.c release-pub.h
-	$(CC) $(CFLAGS) -static $< -o $@ -lcrypto
+	$(CC) $(CFLAGS) -static $< -o $@ $(STATIC_CRYPTO_LIBS)
 	$(STRIP) $@
 
 spiral-verify-hostkey: verify-hostkey-profile.c release-pub.h
-	$(CC) $(CFLAGS) -static $< -o $@ -lcrypto
+	$(CC) $(CFLAGS) -static $< -o $@ $(STATIC_CRYPTO_LIBS)
 	$(STRIP) $@
 
 spiral-verify-wifi: verify-wifi-profile.c release-pub.h
-	$(CC) $(CFLAGS) -static $< -o $@ -lcrypto
+	$(CC) $(CFLAGS) -static $< -o $@ $(STATIC_CRYPTO_LIBS)
 	$(STRIP) $@
 
 spiral-verify-release: verify-release.c release-pub.h
-	$(CC) $(CFLAGS) -static $< -o $@ -lcrypto
+	$(CC) $(CFLAGS) -static $< -o $@ $(STATIC_CRYPTO_LIBS)
 	$(STRIP) $@
 
 spiral-data-toggle: spiral-data-toggle.c
