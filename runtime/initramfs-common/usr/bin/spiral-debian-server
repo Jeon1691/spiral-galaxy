@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Bring up SpiralGalaxy ARM64 Linux server environment inside persist-root overlay
 # (distro-agnostic: Debian 12/13/sid, Ubuntu, Alpine/musl, Fedora, Arch, custom):
-# 1. Obtain LAN IPv4 + DNS via DHCP (leaving static IPv6 link-local untouched)
+# 1. Start once per boot, allowing Wi-Fi and DHCP to come up asynchronously
 # 2. Mount /proc, /sys, cgroup2, /dev, /dev/pts, and an isolated tmpfs /run
-# 3. Sync wall-clock UTC via HTTP Date header so HTTPS/TLS package repos verify cleanly
+# 3. Prepare clock sync for when connectivity is available
 # 4. Provision native reboot/poweroff helpers, OTA tools, and the spiral-service CLI
 # 5. Launch key-only OpenSSH (or Dropbear) server on SPIRAL_SERVER_SSH_PORT (default 2223)
 # 6. Execute user-enabled boot services in /etc/spiral/autostart.d/*
@@ -20,6 +20,8 @@ SERVER_SSH_PORT="${SPIRAL_SERVER_SSH_PORT:-$SPIRAL_DEBIAN_SSH_PORT}"
 
 priv=/run/spiral-private
 overlay="$priv/persist-root"
+# 1. Keep service startup and the DHCP worker single-instance.
+busybox mkdir "$priv/server-started" 2>/dev/null || exit 0
 log=/run/spiral-diag/server.log
 : > "$log"
 busybox chmod 644 "$log"
@@ -40,13 +42,8 @@ while [ ! -s "$priv/persistence-ready" ] && [ "$n" -lt 15 ]; do
 done
 if [ ! -s "$priv/persistence-ready" ] || [ ! -d "$overlay/usr" ]; then
   report_srv "SERVER_SKIPPED_NO_OVERLAY"
+  busybox rmdir "$priv/server-started" || :
   exit 0
-fi
-
-# 1. DHCPv4 on wlan0 (non-fatal if AP is IPv6-only or lacks DHCPv4)
-if [ -d /sys/class/net/wlan0 ] && [ -x /usr/bin/spiral-udhcpc.script ]; then
-  busybox udhcpc -t 6 -T 2 -n -q -i wlan0 -s /usr/bin/spiral-udhcpc.script >> "$log" 2>&1 || \
-    printf 'UDHCPC_NONFATAL_FAIL\n' >> "$log"
 fi
 
 # 2. Prepare Debian chroot runtime mounts
@@ -116,42 +113,44 @@ if [ ! -s "$overlay/etc/hosts" ]; then
 fi
 
 # 3. Sync wall-clock UTC via HTTP Date header (works with or without curl/GNU date inside rootfs)
-clock_sync="UNSYNCED"
-for url in http://1.1.1.1/ http://deb.debian.org/ http://dl-cdn.alpinelinux.org/; do
-  hdr_date=""
-  if [ -x "$overlay/usr/bin/curl" ]; then
-    hdr_date=$(busybox chroot "$overlay" /usr/bin/curl -sI --max-time 6 "$url" 2>/dev/null | \
-      busybox awk -F': ' 'tolower($1)=="date" {sub(/\r$/,"",$2); print $2; exit}')
-  else
-    hdr_date=$(busybox wget -S --spider -T 6 "$url" 2>&1 | \
-      busybox awk -F': ' 'tolower($1) ~ /^[[:space:]]*date$/ {sub(/\r$/,"",$2); print $2; exit}')
-  fi
-  if [ -n "$hdr_date" ]; then
-    set_ok=0
-    for date_bin in /usr/bin/date /bin/date; do
-      if [ -x "$overlay$date_bin" ] && busybox chroot "$overlay" "$date_bin" -u -s "$hdr_date" >> "$log" 2>&1; then
-        set_ok=1
+sync_clock() {
+  clock_sync="UNSYNCED"
+  for url in http://1.1.1.1/ http://deb.debian.org/ http://dl-cdn.alpinelinux.org/; do
+    hdr_date=""
+    if [ -x "$overlay/usr/bin/curl" ]; then
+      hdr_date=$(busybox chroot "$overlay" /usr/bin/curl -sI --max-time 6 "$url" 2>/dev/null | \
+        busybox awk -F': ' 'tolower($1)=="date" {sub(/\r$/,"",$2); print $2; exit}')
+    else
+      hdr_date=$(busybox wget -S --spider -T 6 "$url" 2>&1 | \
+        busybox awk -F': ' 'tolower($1) ~ /^[[:space:]]*date$/ {sub(/\r$/,"",$2); print $2; exit}')
+    fi
+    if [ -n "$hdr_date" ]; then
+      set_ok=0
+      for date_bin in /usr/bin/date /bin/date; do
+        if [ -x "$overlay$date_bin" ] && busybox chroot "$overlay" "$date_bin" -u -s "$hdr_date" >> "$log" 2>&1; then
+          set_ok=1
+          break
+        fi
+      done
+      if [ "$set_ok" = 0 ]; then
+        # RFC2822 -> YYYY-MM-DD HH:MM:SS for BusyBox date fallback (Alpine/minimal rootfs)
+        iso_date=$(printf '%s\n' "$hdr_date" | busybox awk '
+          BEGIN { m["Jan"]="01"; m["Feb"]="02"; m["Mar"]="03"; m["Apr"]="04"; m["May"]="05"; m["Jun"]="06";
+                  m["Jul"]="07"; m["Aug"]="08"; m["Sep"]="09"; m["Oct"]="10"; m["Nov"]="11"; m["Dec"]="12"; }
+          NF>=5 && ($3 in m) { printf "%s-%s-%02d %s\n", $4, m[$3], $2+0, $5; exit }
+        ')
+        if [ -n "$iso_date" ] && busybox date -u -s "$iso_date" >> "$log" 2>&1; then
+          set_ok=1
+        fi
+      fi
+      if [ "$set_ok" = 1 ]; then
+        clock_sync=$(busybox date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo OK)
         break
       fi
-    done
-    if [ "$set_ok" = 0 ]; then
-      # RFC2822 -> YYYY-MM-DD HH:MM:SS for BusyBox date fallback (Alpine/minimal rootfs)
-      iso_date=$(printf '%s\n' "$hdr_date" | busybox awk '
-        BEGIN { m["Jan"]="01"; m["Feb"]="02"; m["Mar"]="03"; m["Apr"]="04"; m["May"]="05"; m["Jun"]="06";
-                m["Jul"]="07"; m["Aug"]="08"; m["Sep"]="09"; m["Oct"]="10"; m["Nov"]="11"; m["Dec"]="12"; }
-        NF>=5 && ($3 in m) { printf "%s-%s-%02d %s\n", $4, m[$3], $2+0, $5; exit }
-      ')
-      if [ -n "$iso_date" ] && busybox date -u -s "$iso_date" >> "$log" 2>&1; then
-        set_ok=1
-      fi
     fi
-    if [ "$set_ok" = 1 ]; then
-      clock_sync=$(busybox date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo OK)
-      break
-    fi
-  fi
-done
-printf 'CLOCK_SYNC=%s OS=%s\n' "$clock_sync" "$os_token" >> "$log"
+  done
+  printf 'CLOCK_SYNC=%s OS=%s\n' "$clock_sync" "$os_token" >> "$log"
+}
 
 # 4. Provision native reboot/poweroff helpers, OTA helpers, and spiral-service CLI inside Debian
 if [ -x /usr/bin/spiral-powerctl ]; then
@@ -174,10 +173,23 @@ for helper in spiral-ota-slot spiral-ota-apply spiral-ota-confirm spiral-verify-
   fi
 done
 
-if [ -d "$priv/persist-state" ]; then
-  busybox mkdir -m 0700 -p "$priv/persist-state/ota" "$overlay/var/lib/spiral-ota" 2>/dev/null || :
-  mountpoint_ok "$overlay/var/lib/spiral-ota" || mount --bind "$priv/persist-state/ota" "$overlay/var/lib/spiral-ota" >> "$log" 2>&1 || :
-fi
+# Publish the verified bind's device and inode through the boot diagnostics.
+# A plain directory on the overlay must never be used to stage a partition OTA.
+ota_src="$priv/persist-state/ota"
+ota_dst="$overlay/var/lib/spiral-ota"
+ota_diag=/run/spiral-diag/ota-state-dir
+busybox rm -f "$ota_diag"
+if mountpoint_ok "$priv/persist-state" &&
+   [ ! -L "$ota_src" ] && [ ! -L "$ota_dst" ] &&
+   busybox mkdir -m 0700 -p "$ota_src" "$ota_dst" &&
+   { mountpoint_ok "$ota_dst" || mount --bind "$ota_src" "$ota_dst"; } &&
+   mountpoint_ok "$ota_dst" && [ "$ota_src" -ef "$ota_dst" ] &&
+   busybox stat -c '%d:%i' "$ota_src" > "$ota_diag"; then
+  printf 'OTA_STATE_BOUND\n'
+else
+  busybox rm -f "$ota_diag"
+  printf 'OTA_STATE_BIND_FAILED\n'
+fi >> "$log" 2>&1
 
 if [ ! -x "$overlay/usr/local/bin/spiral-service" ]; then
   busybox cat > "$overlay/usr/local/bin/spiral-service" <<'SVC_CLI'
@@ -280,50 +292,113 @@ Subsystem sftp internal-sftp
 SSHD_EOF
 busybox chmod 600 "$overlay/etc/ssh/sshd_config.spiral"
 
-ipv4_val="none"
-[ -r /run/spiral-diag/ipv4 ] && ipv4_val=$(busybox cat /run/spiral-diag/ipv4)
 srv_prefix="LINUX_SSHD_READY"
 [ "$os_token" = "debian:12" ] && srv_prefix="DEBIAN_SSHD_READY"
+server_ready=""
+report_ready() {
+  [ -n "$server_ready" ] || return 0
+  ipv4_val="none"
+  [ -r /run/spiral-diag/ipv4 ] && ipv4_val=$(busybox cat /run/spiral-diag/ipv4)
+  report_srv "$server_ready clock=${clock_sync:-UNSYNCED} $ipv4_val"
+}
 
 if [ -n "$sshd_bin" ] && busybox chroot "$overlay" "$sshd_bin" -t -f /etc/ssh/sshd_config.spiral >> "$log" 2>&1; then
-  busybox chroot "$overlay" "$sshd_bin" -f /etc/ssh/sshd_config.spiral >> "$log" 2>&1
-  report_srv "${srv_prefix} os=${os_token} port=${SERVER_SSH_PORT} clock=${clock_sync} ${ipv4_val}"
+  busybox chroot "$overlay" "$sshd_bin" -f /etc/ssh/sshd_config.spiral >> "$log" 2>&1 && \
+    server_ready="${srv_prefix} os=${os_token} port=${SERVER_SSH_PORT}"
 elif [ -x "$overlay/usr/sbin/dropbear" ] || [ -x "$overlay/usr/bin/dropbear" ]; then
   db_bin="/usr/sbin/dropbear"
   [ -x "$overlay$db_bin" ] || db_bin="/usr/bin/dropbear"
-  busybox chroot "$overlay" "$db_bin" -R -s -g -p "${SERVER_SSH_PORT}" -P /run/spiral-server-sshd.pid >> "$log" 2>&1
-  report_srv "${srv_prefix} os=${os_token} daemon=dropbear port=${SERVER_SSH_PORT} clock=${clock_sync} ${ipv4_val}"
-else
-  report_srv "SERVER_SSHD_CONFIG_FAILED os=${os_token}"
+  busybox chroot "$overlay" "$db_bin" -R -s -g -p "${SERVER_SSH_PORT}" -P /run/spiral-server-sshd.pid >> "$log" 2>&1 && \
+    server_ready="${srv_prefix} os=${os_token} daemon=dropbear port=${SERVER_SSH_PORT}"
 fi
+if [ -n "$server_ready" ]; then report_ready; else report_srv "SERVER_SSHD_CONFIG_FAILED os=${os_token}"; fi
 
 # 6. Fault-isolated boot autostart runner (/etc/spiral/autostart.d/*)
 svc_log="$overlay/var/log/spiral-autostart.log"
 : > "$svc_log"
 busybox chmod 644 "$svc_log"
-svc_summary=""
-for script in "$overlay"/etc/spiral/autostart.d/*; do
-  [ -f "$script" ] && [ ! -L "$script" ] && [ -x "$script" ] || continue
-  sname=$(busybox basename "$script")
-  printf '=== AUTOSTART %s ===\n' "$sname" >> "$svc_log"
-  rc=0
-  busybox chroot "$overlay" /bin/sh -c \
-    'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin exec "$1" start' \
-    _ "/etc/spiral/autostart.d/$sname" >> "$svc_log" 2>&1 || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    svc_summary="${svc_summary}${sname}:OK "
+failed_dir="$priv/server-started/failed"
+busybox mkdir "$failed_dir" || exit 1
+autostart() {
+  svc_summary=""
+  for script in "$overlay"/etc/spiral/autostart.d/*; do
+    [ -f "$script" ] && [ ! -L "$script" ] && [ -x "$script" ] || continue
+    sname=$(busybox basename "$script")
+    rc=0
+    if [ "$1" = initial ] || [ -f "$failed_dir/$sname" ]; then
+      printf '=== AUTOSTART %s ===\n' "$sname" >> "$svc_log"
+      busybox chroot "$overlay" /bin/sh -c \
+        'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin exec "$1" start' \
+        _ "/etc/spiral/autostart.d/$sname" >> "$svc_log" 2>&1 || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        busybox rm -f "$failed_dir/$sname"
+      else
+        : > "$failed_dir/$sname"
+      fi
+    fi
+    if [ "$rc" -eq 0 ]; then
+      svc_summary="${svc_summary}${sname}:OK "
+    else
+      svc_summary="${svc_summary}${sname}:FAIL(${rc}) "
+    fi
+  done
+  if [ -z "$svc_summary" ]; then
+    svc_summary="AUTOSTART_NONE"
   else
-    svc_summary="${svc_summary}${sname}:FAIL(${rc}) "
+    svc_summary="AUTOSTART_DONE ${svc_summary}"
   fi
-done
-if [ -z "$svc_summary" ]; then
-  svc_summary="AUTOSTART_NONE"
-else
-  svc_summary="AUTOSTART_DONE ${svc_summary}"
-fi
-printf '%s\n' "$svc_summary" > /run/spiral-diag/services
-busybox chmod 644 /run/spiral-diag/services
-printf 'SERVICES=%s\n' "$svc_summary" >> "$log"
+  printf '%s\n' "$svc_summary" > /run/spiral-diag/services
+  busybox chmod 644 /run/spiral-diag/services
+  printf 'SERVICES=%s\n' "$svc_summary" >> "$log"
+}
+
+# The DHCP callback also updates the overlay DNS configuration on a late lease.
+# Retry only previously failed services. Already-running units stay untouched.
+network_ready() {
+  sync_clock
+  report_ready
+  while [ ! -f "$priv/server-started/initial-done" ]; do sleep 1; done
+  for failed in "$failed_dir"/*; do
+    [ -f "$failed" ] || continue
+    autostart retry
+    break
+  done
+}
+
+network_worker() {
+  delay=2
+  ready_pid=""
+  while :; do
+    # Carrier may appear during disk-profile backoff, while a queued RAM
+    # profile can still replace the AP. Wait for the supervisor's choice.
+    if [ -f "$priv/wifi-associated" ] &&
+       busybox grep -qx 1 /sys/class/net/wlan0/carrier 2>/dev/null; then
+      if [ ! -x /usr/bin/spiral-udhcpc.script ] ||
+         busybox udhcpc -t 6 -T 2 -n -q -i wlan0 -s /usr/bin/spiral-udhcpc.script >/dev/null 2>&1; then
+        # Only serialize retries after DHCP has installed the lease and DNS.
+        if [ -n "$ready_pid" ]; then wait "$ready_pid"; fi
+        network_ready
+        return 0
+      fi
+      if [ "$delay" = 2 ]; then
+        printf 'UDHCPC_RETRYING\n' >> "$log"
+        # IPv6-only networks can already serve clients. A service waiting
+        # for IPv4 must never hold up the next DHCP attempt.
+        network_ready &
+        ready_pid=$!
+      fi
+      sleep "$delay"
+      delay=$((delay * 2))
+      [ "$delay" -le 30 ] || delay=30
+    else
+      sleep 1
+    fi
+  done
+}
+
+network_worker &
+autostart initial
+: > "$priv/server-started/initial-done"
 
 # 7. Background telemetry refresher for spiral-drm-ui v2 ([SVCS] & [NET] tabs)
 refresh_diag_once() {

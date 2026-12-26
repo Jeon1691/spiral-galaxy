@@ -13,6 +13,7 @@ fn usage() -> &'static str {
   spiralctl catalog list [--ports-dir <dir>]\n\
   spiralctl catalog lookup --manufacturer <m> --model <M> --market <K> [--ports-dir <dir>]\n\
   spiralctl port validate <port.json> [--ports-dir <dir>]\n\
+  spiralctl port render <port.json> --state-uuid <uuid> [--ports-dir <dir>]\n\
   spiralctl port generate-header <port.json>\n\
   spiralctl port render-conf <port.json> --state-uuid <uuid>"
 }
@@ -109,7 +110,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 }
             }
         }
-        ("port", "validate") => {
+        ("port", "validate" | "render") => {
             let profile_path = args
                 .get(2)
                 .ok_or_else(|| "missing <port.json>".to_owned())?;
@@ -122,6 +123,20 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 .validate_against_catalog(&catalog)
                 .map_err(|e| e.to_string())?;
             let (first, limit) = profile.write_window_sectors();
+            if args[1] == "render" {
+                let uuid = take_opt(&args[3..], "--state-uuid")?
+                    .ok_or_else(|| "missing --state-uuid".to_owned())?;
+                let conf = profile
+                    .render_device_conf(&uuid)
+                    .map_err(|e| e.to_string())?;
+                let bundle = serde_json::json!({
+                    "write_window_512b": [first, limit],
+                    "write_window_header": profile.render_write_window_header(),
+                    "device_conf": conf,
+                });
+                println!("{bundle}");
+                return Ok(ExitCode::SUCCESS);
+            }
             println!(
                 "PORT_PROFILE_OK {}/{}/{} status={:?} write_window_512b=[{}, {})",
                 profile.id.manufacturer,

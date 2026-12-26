@@ -25,6 +25,7 @@ except ImportError:
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROFILES_DIR = REPO_ROOT / "profiles" / "os"
+MAX_MIB = 0xFFFFFFFF // (1024 * 1024)  # SPGROOT1 uses a uint32 payload length.
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9._:+/-]{1,64}$")
@@ -104,8 +105,8 @@ def validate_os_profile(spec: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"Invalid root_version_marker: {marker!r}")
     if not name or len(name) > 96 or any(ch in name for ch in ("\n", "\r", "'", '"', "`", "$")):
         raise ValueError(f"Invalid profile name: {name!r}")
-    if not (64 <= size_mib <= 4096):
-        raise ValueError(f"recommended_rootfs_mib out of range [64..4096]: {size_mib}")
+    if not (64 <= size_mib <= MAX_MIB):
+        raise ValueError(f"recommended_rootfs_mib out of range [64..{MAX_MIB}]: {size_mib}")
 
     bs = spec.get("bootstrap")
     if not isinstance(bs, dict):
@@ -198,18 +199,35 @@ def _pkg_install_snippet(cfg: dict[str, Any]) -> str:
     return "true"
 
 
-def _render_prepare_tree_script(cfg: dict[str, Any], *, legacy_marker: bool = False) -> str:
+SIZE_CHECK = f"""case "$SIZE_MIB" in
+    ''|0*|*[!0-9]*) echo "Invalid rootfs size" >&2; exit 64 ;;
+esac
+[ "$SIZE_MIB" -ge 64 ] && [ "$SIZE_MIB" -le {MAX_MIB} ] || {{
+    echo "Rootfs size must be between 64 and {MAX_MIB} MiB" >&2; exit 64
+}}"""
+
+
+def _render_prepare_tree_script(cfg: dict[str, Any], *, size_mib: int, legacy_marker: bool = False) -> str:
     marker = "spiral-debian12-storage-v1" if legacy_marker else cfg["root_version_marker"]
     health_token = "SPIRAL_DEBIAN_OK" if marker == "spiral-debian12-storage-v1" else "SPIRAL_ROOTFS_OK"
     os_conf = _render_os_profile_conf(cfg).rstrip("\n")
+    release = ""
+    if cfg["bootstrap"]["native_method"] == "dnf-installroot" or cfg["package_manager"] == "dnf":
+        release = f" --dnf-release {cfg['distro_id']} {cfg['version_id']}"
     return f"""#!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 # Inject SpiralGalaxy rootfs metadata into an extracted ARM64 rootfs directory
 # for profile: {cfg['id']} ({cfg['name']}).
 set -eu
+# Health files must remain traversable by UID 10001 even on a private build host.
+umask 022
 
 ROOTFS_DIR="${{1:?Usage: $0 <extracted-rootfs-dir>}}"
+SIZE_MIB="${{2:-{size_mib}}}"
+{SIZE_CHECK}
 [ -d "$ROOTFS_DIR/etc" ] || {{ echo "Not a valid rootfs directory: $ROOTFS_DIR" >&2; exit 1; }}
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+stage=$(python3 "$SCRIPT_DIR/provision_rootfs.py" prepare "$ROOTFS_DIR" "$SIZE_MIB"{release})
 
 mkdir -p "$ROOTFS_DIR/etc/spiral" "$ROOTFS_DIR/etc/spiral/autostart.d" \\
          "$ROOTFS_DIR/usr/share/spiral/health" "$ROOTFS_DIR/usr/local/sbin" "$ROOTFS_DIR/usr/local/bin"
@@ -225,7 +243,27 @@ chmod 644 "$ROOTFS_DIR/etc/spiral/os-profile.conf"
 printf '%s\\n' '{health_token}' > "$ROOTFS_DIR/usr/share/spiral/health/health.txt"
 chmod 444 "$ROOTFS_DIR/usr/share/spiral/health/health.txt"
 
-echo "SPIRAL_ROOTFS_TREE_PREPARED profile={cfg['id']} marker={marker} health={health_token}"
+echo "SPIRAL_ROOTFS_TREE_PREPARED profile={cfg['id']} marker={marker} health={health_token} stage=$stage"
+"""
+
+
+def _pack_rootfs(cfg: dict[str, Any], method: str) -> str:
+    return f"""sh "$SCRIPT_DIR/prepare-rootfs-tree.sh" "$WORK/root" "$SIZE_MIB"
+echo "=== Packing ${{SIZE_MIB}} MiB 4K ext4 image -> $OUT_IMG ==="
+umask 077
+if [ -e "$OUT_IMG" ] || [ -L "$OUT_IMG" ]; then
+    echo "Refusing to overwrite an existing image" >&2; exit 1
+fi
+(
+    tmp_img=$(mktemp "${{OUT_IMG}}.tmp.XXXXXX")
+    trap 'rm -f -- "$tmp_img"' EXIT
+    trap 'exit 1' HUP INT TERM
+    truncate -s "${{SIZE_MIB}}M" "$tmp_img"
+    mkfs.ext4 -q -F -b 4096 -L "spiral-{cfg['distro_id']}" -d "$WORK/root" "$tmp_img"
+    # Publish atomically on the same filesystem, even if another build finished first.
+    python3 -c 'import os, sys; os.link(*sys.argv[1:])' "$tmp_img" "$OUT_IMG"
+)
+echo "SPIRAL_{method}_ROOTFS_BUILT profile={cfg['id']} image=$OUT_IMG size_mib=$SIZE_MIB"
 """
 
 
@@ -237,9 +275,11 @@ def _render_oci_build_script(cfg: dict[str, Any], *, size_mib: int, legacy_marke
 # Build a reproducible 4K-block ext4 ARM64 rootfs image for {cfg['name']}
 # using an OCI runtime (podman or docker, --platform linux/arm64) without root loop mounts.
 set -eu
+umask 022
 
 OUT_IMG="${{1:-./rootfs-{cfg['id']}.ext4}}"
 SIZE_MIB="${{2:-{size_mib}}}"
+{SIZE_CHECK}
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 CTR_BIN="${{SPIRAL_OCI_BIN:-}}"
 if [ -z "$CTR_BIN" ]; then
@@ -272,16 +312,10 @@ mkdir -p "$WORK/root"
 "$CTR_BIN" export -o "$WORK/rootfs.tar" "$CNAME"
 tar -C "$WORK/root" -xf "$WORK/rootfs.tar"
 rm -f "$WORK/rootfs.tar"
-sh "$SCRIPT_DIR/prepare-rootfs-tree.sh" "$WORK/root"
-
 # Remove container-only marker files
 rm -f "$WORK/root/.dockerenv" "$WORK/root/run/.containerenv"
 
-echo "=== Packing ${{SIZE_MIB}} MiB 4K ext4 image -> $OUT_IMG ==="
-truncate -s "${{SIZE_MIB}}M" "$OUT_IMG"
-mkfs.ext4 -q -F -b 4096 -L "spiral-{cfg['distro_id']}" -d "$WORK/root" "$OUT_IMG"
-echo "SPIRAL_OCI_ROOTFS_BUILT profile={cfg['id']} image=$OUT_IMG size_mib=$SIZE_MIB"
-"""
+{_pack_rootfs(cfg, "OCI")}"""
 
 
 def _render_native_build_script(cfg: dict[str, Any], *, size_mib: int) -> str:
@@ -303,8 +337,14 @@ cp -f /etc/resolv.conf "$WORK/root/etc/resolv.conf" 2>/dev/null || true
 chroot "$WORK/root" /sbin/apk update
 chroot "$WORK/root" /sbin/apk add --no-cache {pkgs_sp}"""
     elif method == "dnf-installroot":
+        repo = "spiral-" + cfg["distro_id"]
         bootstrap_block = f"""command -v dnf >/dev/null 2>&1 || {{ echo "dnf not installed" >&2; exit 1; }}
+set --
+if [ -n "${{SPIRAL_DNF_GPGKEY:-}}" ]; then
+    set -- "--setopt={repo}.gpgkey=file://$SPIRAL_DNF_GPGKEY"
+fi
 dnf -y --releasever="{cfg['version_id']}" --forcearch=aarch64 \\
+    --repofrompath="{repo},{mirror}" --repo="{repo}" --setopt={repo}.gpgcheck=1 "$@" \\
     --installroot="$WORK/root" --setopt=install_weak_deps=False \\
     install {pkgs_sp}
 dnf -y --installroot="$WORK/root" clean all"""
@@ -329,9 +369,11 @@ fi"""
 # SPDX-License-Identifier: GPL-2.0-only
 # Native Linux bootstrapper ({method}) for {cfg['name']}.
 set -eu
+umask 022
 
 OUT_IMG="${{1:-./rootfs-{cfg['id']}.ext4}}"
 SIZE_MIB="${{2:-{size_mib}}}"
+{SIZE_CHECK}
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 WORK=$(mktemp -d)
@@ -342,13 +384,7 @@ mkdir -p "$WORK/root"
 echo "=== Bootstrapping {cfg['name']} via {method} ==="
 {bootstrap_block}
 
-sh "$SCRIPT_DIR/prepare-rootfs-tree.sh" "$WORK/root"
-
-echo "=== Packing ${{SIZE_MIB}} MiB 4K ext4 image -> $OUT_IMG ==="
-truncate -s "${{SIZE_MIB}}M" "$OUT_IMG"
-mkfs.ext4 -q -F -b 4096 -L "spiral-{cfg['distro_id']}" -d "$WORK/root" "$OUT_IMG"
-echo "SPIRAL_NATIVE_ROOTFS_BUILT profile={cfg['id']} method={method} image=$OUT_IMG size_mib=$SIZE_MIB"
-"""
+{_pack_rootfs(cfg, "NATIVE")}"""
 
 
 def generate_rootfs_bundle(
@@ -363,8 +399,8 @@ def generate_rootfs_bundle(
     raw = json.loads(prof_path.read_text(encoding="utf-8"))
     cfg = validate_os_profile(raw)
     final_size = size_mib if size_mib is not None else cfg["recommended_rootfs_mib"]
-    if not (64 <= final_size <= 4096):
-        raise ValueError(f"size_mib out of range [64..4096]: {final_size}")
+    if not (64 <= final_size <= MAX_MIB):
+        raise ValueError(f"size_mib out of range [64..{MAX_MIB}]: {final_size}")
 
     safe_out = sanitize_cli_path(out_dir)
     safe_out.mkdir(parents=True, exist_ok=True)
@@ -384,7 +420,8 @@ def generate_rootfs_bundle(
     emit("os-profile.conf", _render_os_profile_conf(cfg))
     emit("spiral-root-version", marker + "\n")
     emit("health.txt", health_token + "\n")
-    emit("prepare-rootfs-tree.sh", _render_prepare_tree_script(cfg, legacy_marker=legacy_marker), executable=True)
+    emit("provision_rootfs.py", (PROFILES_DIR / "provision_rootfs.py").read_text(encoding="utf-8"))
+    emit("prepare-rootfs-tree.sh", _render_prepare_tree_script(cfg, size_mib=final_size, legacy_marker=legacy_marker), executable=True)
     emit("build-rootfs-oci.sh", _render_oci_build_script(cfg, size_mib=final_size, legacy_marker=legacy_marker), executable=True)
     emit("build-rootfs-native.sh", _render_native_build_script(cfg, size_mib=final_size), executable=True)
 

@@ -21,6 +21,7 @@ verifiers/release-pub.h
 *.pem
 *.key
 *.der
+*.signed
 *known_hosts*
 *_ed25519
 *_ed25519.pub
@@ -31,6 +32,7 @@ verifiers/release-pub.h
 *.img
 *.simg
 *.raw
+*.ext4
 *.qcow2
 *.iso
 *.tar.gz

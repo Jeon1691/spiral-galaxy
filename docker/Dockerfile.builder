@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Reproducible Debian 12 builder image for SpiralGalaxy kernels, static C verifiers,
 # Rust catalog/CLI tooling, native DRM UI, and offline QEMU qualification.
-FROM rust:1.85-bookworm AS rust-toolchain
+FROM rust:1.90-bookworm AS rust-toolchain
 
 FROM debian:bookworm-slim
 
@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     cpio \
     curl \
     device-tree-compiler \
+    dropbear-bin \
     e2fsprogs \
     flex \
     gcc-aarch64-linux-gnu \

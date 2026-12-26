@@ -60,6 +60,9 @@ pub struct StorageSpec {
     pub seal_area_bytes: u64,
     pub writable_offset_bytes: u64,
     pub writable_length_bytes: u64,
+    /// The ext4 state starts at writable_offset_bytes. Never grow it into a reserved bay.
+    pub state_length_bytes: u64,
+    pub ota_slot_b_offset_bytes: Option<u64>,
     pub sparse_format: SparseFormat,
 }
 
@@ -238,7 +241,7 @@ impl PortProfile {
             .sealed_root_bytes
             .checked_add(s.seal_area_bytes)
             .ok_or_else(|| bad("storage.seal_area_bytes"))?;
-        if s.writable_offset_bytes < sealed_end || !s.writable_offset_bytes.is_multiple_of(blk) {
+        if s.writable_offset_bytes < sealed_end || !s.writable_offset_bytes.is_multiple_of(4096) {
             return Err(bad("storage.writable_offset_bytes"));
         }
         if s.writable_length_bytes == 0 || !s.writable_length_bytes.is_multiple_of(blk) {
@@ -253,6 +256,23 @@ impl PortProfile {
         }
         if s.start_512b.checked_add(writable_end / 512).is_none() {
             return Err(bad("storage.start_512b"));
+        }
+        if s.state_length_bytes == 0
+            || !s.state_length_bytes.is_multiple_of(4096)
+            || s.state_length_bytes > s.writable_length_bytes
+        {
+            return Err(bad("storage.state_length_bytes"));
+        }
+        if let Some(slot_b) = s.ota_slot_b_offset_bytes {
+            let state_end = s.writable_offset_bytes + s.state_length_bytes;
+            if slot_b < state_end
+                || !slot_b.is_multiple_of(4096)
+                || slot_b
+                    .checked_add(sealed_end)
+                    .is_none_or(|end| end > writable_end)
+            {
+                return Err(bad("storage.ota_slot_b_offset_bytes"));
+            }
         }
 
         if self.network.ssh_port == 0 {
@@ -352,13 +372,13 @@ impl PortProfile {
 
     /// Renders shell-safe `/etc/spiral-device.conf` for shared initramfs scripts.
     pub fn render_device_conf(&self, state_uuid: &str) -> Result<String, Error> {
-        if state_uuid.is_empty()
-            || !state_uuid.bytes().all(|b| {
-                b.is_ascii_hexdigit()
-                    || b == b'-'
-                    || b == b'@'
-                    || b == b'_'
-                    || b.is_ascii_uppercase()
+        self.validate()?;
+        let state_uuid = state_uuid.to_ascii_lowercase();
+        if state_uuid.len() != 36
+            || state_uuid == "00000000-0000-0000-0000-000000000000"
+            || !state_uuid.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => b.is_ascii_hexdigit(),
             })
         {
             return Err(bad("state_uuid"));
@@ -369,6 +389,12 @@ impl PortProfile {
             .strip_prefix("/dev/")
             .unwrap_or(&self.storage.device_node);
         let root_sizelimit = self.storage.sealed_root_bytes + self.storage.seal_area_bytes;
+        let ota = match self.storage.ota_slot_b_offset_bytes {
+            Some(offset) => format!(
+                "SPIRAL_OTA_SLOT_A_OFFSET='0'\nSPIRAL_OTA_SLOT_B_OFFSET='{offset}'\nSPIRAL_OTA_SLOT_SIZE='{root_sizelimit}'\n"
+            ),
+            None => String::new(),
+        };
         let compat_joined = self.devicetree.compatible.join("\\000") + "\\000";
         let wlan_mods = self.network.wlan_modules.join(" ");
         Ok(format!(
@@ -388,7 +414,7 @@ SPIRAL_STATE_OFFSET='{state_off}'\n\
 SPIRAL_STATE_LENGTH='{state_len}'\n\
 SPIRAL_STATE_SECTORS_512B='{state_512}'\n\
 SPIRAL_STATE_UUID='{state_uuid}'\n\
-SPIRAL_SSH_PORT='{ssh_port}'\n\
+{ota}SPIRAL_SSH_PORT='{ssh_port}'\n\
 SPIRAL_WIFI_IPV6='{wifi_ipv6}'\n\
 SPIRAL_USB_IPV6='{usb_ipv6}'\n\
 SPIRAL_WLAN_MODULES='{wlan_mods}'\n",
@@ -406,8 +432,9 @@ SPIRAL_WLAN_MODULES='{wlan_mods}'\n",
             sector = self.storage.logical_block_size,
             root_limit = root_sizelimit,
             state_off = self.storage.writable_offset_bytes,
-            state_len = self.storage.writable_length_bytes,
-            state_512 = self.storage.writable_length_bytes / 512,
+            state_len = self.storage.state_length_bytes,
+            state_512 = self.storage.state_length_bytes / 512,
+            ota = ota,
             state_uuid = state_uuid,
             ssh_port = self.network.ssh_port,
             wifi_ipv6 = self.network.wifi_link_local_ipv6,

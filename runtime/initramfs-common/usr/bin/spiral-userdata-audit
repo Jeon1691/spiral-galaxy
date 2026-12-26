@@ -12,7 +12,10 @@ case "$#" in
  *) exit 64;;
 esac
 found=0; candidate=
-for node in "$root"/sd[a-z][0-9]* "$root"/mmcblk[0-9]*p[0-9]*; do
+for node in "$root"/sd[a-z][0-9]* "$root"/mmcblk[0-9]*p[0-9]* "$root"/vd[a-z][0-9]*; do
+    case "${node##*/}" in
+        vd*) case "$SPIRAL_PART_DEV_NAME" in vd[a-z][0-9]*) ;; *) continue ;; esac ;;
+    esac
     [ -r "$node/uevent" ] || continue
     busybox grep -qx "PARTNAME=${SPIRAL_PART_NAME}" "$node/uevent" || continue
     found=$((found+1))
@@ -22,6 +25,7 @@ done
 actual=$(busybox readlink -f "$candidate")
 case "$actual" in */"${SPIRAL_STORAGE_BUS}"/*/block/*/*) ;; *) echo 'USERDATA_AUDIT_REJECTED WRONG_BUS'; exit 66;; esac
 name=${actual##*/}
+[ "$name" = "$SPIRAL_PART_DEV_NAME" ] || exit 67
 parentdir=${actual%/*}
 parent=${parentdir##*/}
 busybox grep -qx 'DEVTYPE=partition' "$candidate/uevent" || exit 67

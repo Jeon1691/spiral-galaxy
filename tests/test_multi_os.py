@@ -227,6 +227,8 @@ class MultiOsRootfsTests(unittest.TestCase):
             diag = tdp / "diag"
             diag.mkdir()
             (diag / "boot-mode").write_text("DISK_OVERLAY\n", encoding="utf-8")
+            trial = "SLOT=b MODE=TRIAL TRIAL_LEFT=0 ACTIVE=a GENERATION=2"
+            (diag / "ota-slot").write_text(trial + "\n", encoding="utf-8")
             health = tdp / "health.txt"
             state = tdp / "slot.state"
 
@@ -244,7 +246,7 @@ class MultiOsRootfsTests(unittest.TestCase):
                     text=True,
                 )
                 self.assertEqual(r.returncode, 0, f"OTA confirm failed for {token}: {r.stderr}")
-                self.assertIn("CONFIRMED_OK confirm", r.stdout)
+                self.assertEqual(r.stdout.strip(), f"CONFIRMED_OK confirm {state} {trial}")
 
 
 if __name__ == "__main__":

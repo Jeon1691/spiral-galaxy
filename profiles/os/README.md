@@ -1,6 +1,6 @@
 # SpiralGalaxy Multi-OS / Multi-Distro ARM64 Rootfs Profiles
 
-SpiralGalaxy's early-userspace initramfs (`runtime/initramfs-common/`), Ed25519 `SPGROOT1` rootfs seal, bounded UFS write window, and A/B OTA state machine are **Linux-distribution-agnostic**. Any ARM64 Linux userland (glibc or musl) can run on any SpiralGalaxy-supported handset without editing shared kernel or initramfs code.
+SpiralGalaxy's early-userspace initramfs (`runtime/initramfs-common/`), Ed25519 `SPGROOT1` rootfs seal, bounded UFS write window, and A/B OTA state machine are **Linux-distribution-agnostic**. The 20 recipes cover script generation. See the [component checks](../../docs/MULTI-OS-ROOTFS.md#4-live-physical-arm64-verification-galaxy-s20-ultra-sm-g988n) for the five distributions exercised on the S20 Ultra.
 
 ## Built-In Declarative Profiles (20 ARM64 Distros · 8 Package Managers)
 
@@ -18,27 +18,22 @@ SpiralGalaxy's early-userspace initramfs (`runtime/initramfs-common/`), Ed25519 
 
 ## Usage
 
-1. **Generate an OS-specific rootfs build bundle** (OCI/Podman/Docker extraction OR native bootstrap):
-   ```bash
-   python3 tools/build_rootfs.py --os debian-13 --out ./out-debian13
-   python3 tools/build_rootfs.py --os alpine-3.21 --out ./out-alpine
-   python3 tools/build_rootfs.py --os ubuntu-24.04 --out ./out-ubuntu
-   python3 tools/build_rootfs.py --profile ./my-os.json --out ./out-custom
-   ```
-2. **Generate a complete device build plan targeting any OS profile**:
-   ```bash
-   python3 tools/build_release.py plan \
-     --port devices/samsung/sm-g991n/port.json \
-     --os alpine-3.21 \
-     --out ./out-s21-alpine
-   ```
-3. **Build, seal (`SPGROOT1`), and verify offline**:
-   ```bash
-   sh ./out-alpine/build-rootfs-oci.sh ./out-alpine/rootfs.ext4
-   python3 tools/build_release.py seal-rootfs \
-     --rootfs ./out-alpine/rootfs.ext4 \
-     --key ./keys/release_ed25519.pem \
-     --out ./out-alpine/sealed-root.img
-   ```
+Run from the repository root. Each command generates a base image recipe, including the optional offline provisioning helper.
 
-See [`docs/MULTI-OS-ROOTFS.md`](../../docs/MULTI-OS-ROOTFS.md) for architecture details and backward-compatibility guarantees.
+```bash
+python3 tools/build_rootfs.py generate --os debian-13 --out ./out-debian13
+python3 tools/build_rootfs.py generate --os alpine-3.21 --out ./out-alpine
+python3 tools/build_rootfs.py generate --os ubuntu-24.04 --out ./out-ubuntu
+python3 tools/build_rootfs.py generate --os ./profiles/os/custom.example.json --out ./out-custom
+```
+
+For an integrated plan, use the port's rootfs size and generated device config.
+
+```bash
+python3 tools/build_release.py plan \
+  --port devices/samsung/sm-g991n/port.json \
+  --os alpine-3.21 \
+  --out ./out-s21-alpine
+```
+
+A base build lacks the signed device profiles needed for disk boot. Follow the [device provisioning and sealing guide](../../docs/MULTI-OS-ROOTFS.md#3-building-and-sealing-a-device-image) to prepare device-specific artifacts offline. Keep signed profiles and provisioned images private.

@@ -423,6 +423,60 @@ fn validates_real_pixel_10_port_profile_and_matches_committed_header() {
 }
 
 #[test]
+fn renders_disjoint_state_and_ota_ranges_without_changing_kernel_windows() {
+    use spiral_catalog::PortProfile;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../devices/samsung");
+    for model in ["sm-g955n", "sm-g991n"] {
+        let p = PortProfile::from_file(&root.join(model).join("port.json")).unwrap();
+        let conf = p
+            .render_device_conf("00000000-0000-4000-8000-000000000001")
+            .unwrap();
+        for line in [
+            "SPIRAL_STATE_OFFSET='1073741824'",
+            "SPIRAL_STATE_LENGTH='8589934592'",
+            "SPIRAL_STATE_SECTORS_512B='16777216'",
+            "SPIRAL_OTA_SLOT_B_OFFSET='9663676416'",
+            "SPIRAL_OTA_SLOT_SIZE='805310464'",
+        ] {
+            assert!(conf.lines().any(|s| s == line), "{model} missing {line}");
+        }
+        for offset in [
+            0,
+            9663676416 - 4096,
+            9663676416 + 1,
+            10737418240 - 805306368,
+            u64::MAX - 4095,
+        ] {
+            let mut bad = p.clone();
+            bad.storage.ota_slot_b_offset_bytes = Some(offset);
+            assert!(bad.validate().is_err(), "{model} accepted offset {offset}");
+        }
+        for length in [0, 1, 9663676416, u64::MAX] {
+            let mut bad = p.clone();
+            bad.storage.state_length_bytes = length;
+            assert!(bad.validate().is_err(), "{model} accepted length {length}");
+        }
+    }
+    let no_ota = PortProfile::from_file(&root.join("sm-g988n/port.json")).unwrap();
+    for invalid in [
+        "",
+        "TEST",
+        "00000000-0000-0000-0000-000000000000",
+        "12345678-0000-0000-0000-00000000000Z",
+    ] {
+        assert!(no_ota.render_device_conf(invalid).is_err());
+    }
+    let mut unaligned = no_ota.clone();
+    unaligned.storage.logical_block_size = 512;
+    unaligned.storage.writable_offset_bytes += 512;
+    assert!(unaligned.validate().is_err());
+    assert!(!no_ota
+        .render_device_conf("00000000-0000-4000-8000-000000000001")
+        .unwrap()
+        .contains("SPIRAL_OTA_"));
+}
+
+#[test]
 fn validates_template_port_profile_and_rejects_unsafe_port_mutations() {
     use spiral_catalog::PortProfile;
 

@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# BusyBox ash may prefer its built-in losetup, which lacks --sizelimit.
+loop_tool=/usr/sbin/losetup
+[ -x "$loop_tool" ] || loop_tool=/sbin/losetup
 umask 077
 [ -r /etc/spiral-device.conf ] || exit 89
 . /etc/spiral-device.conf
@@ -12,6 +15,9 @@ state="$priv/persist-state"
 overlay="$priv/persist-root"
 plan="$lo/etc/spiral/persistence.plan"
 [ -s "$priv/storage-ready" ] && [ -f "$plan" ] && [ ! -L "$plan" ] || exit 90
+if [ -n "${SPIRAL_OTA_SLOT_B_OFFSET:-}" ]; then
+    [ "$((SPIRAL_STATE_OFFSET + SPIRAL_STATE_LENGTH))" -le "$SPIRAL_OTA_SLOT_B_OFFSET" ] || exit 91
+fi
 
 # Verify sealed persistence.plan matches expected offset & UUID, allowing in-place
 # expansion when port.json increases SPIRAL_STATE_LENGTH above the original plan length.
@@ -47,16 +53,36 @@ cleanup() {
         if [ -n "$http_pid" ]; then kill "$http_pid" 2>/dev/null || :; fi
         if [ "$overlay_mounted" = 1 ]; then busybox umount "$overlay" || :; fi
         if [ "$state_mounted" = 1 ]; then busybox umount "$state" || :; fi
-        if [ -n "$loop" ]; then losetup -d "$loop" || :; fi
+        if [ -n "$loop" ]; then "$loop_tool" -d "$loop" || :; fi
         if [ "$enabled" = 1 ]; then /usr/bin/spiral-data-toggle disable "$SPIRAL_PART_DEV" || :; fi
     fi
 }
 trap cleanup EXIT
 
 busybox mkdir -m 0700 "$state" "$overlay" || exit 93
-loop=$(losetup --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV") || exit 94
+loop=$("$loop_tool" --read-only --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV") || exit 94
 [ "$(busybox cat "/sys/class/block/${loop##*/}/size")" = "$SPIRAL_STATE_SECTORS_512B" ] || exit 94
 /usr/sbin/blkid "$loop" | busybox grep -q "UUID=\"${SPIRAL_STATE_UUID}\"" || exit 94
+# Check ext4 geometry on the read-only slice. An older oversized filesystem
+# needs an explicit migration, never a shrink or growth into the OTA bay.
+target_blocks_4k=$((SPIRAL_STATE_LENGTH / 4096))
+cur_blocks=
+if command -v spiral_exec_e2fsprog >/dev/null 2>&1; then
+    cur_blocks=$(spiral_exec_e2fsprog "$lo" dumpe2fs -h "$loop" 2>/dev/null |
+        busybox awk '/^Block count:/ {n=$3} /^Block size:/ {size=$3} END {if (size==4096) print n}') || cur_blocks=
+fi
+case "$cur_blocks" in
+    ''|*[!0-9]*)
+        [ -z "${SPIRAL_OTA_SLOT_B_OFFSET:-}" ] || exit 94
+        ;;
+    *)
+        if [ "$cur_blocks" -gt "$target_blocks_4k" ]; then
+            printf 'OVERLAY_MIGRATION_REQUIRED\n' > /run/spiral-diag/overlay-size
+            busybox chmod 644 /run/spiral-diag/overlay-size
+            exit 94
+        fi
+        ;;
+esac
 mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$loop" "$state" || exit 94
 state_mounted=1
 busybox grep -qx spiral-state-v1 "$state/.spiral-state" || exit 95
@@ -64,21 +90,19 @@ busybox grep -qx spiral-state-v1 "$state/.spiral-state" || exit 95
 [ -d "$state/work" ] && [ ! -L "$state/work" ] || exit 95
 busybox umount "$state" || exit 95
 state_mounted=0
-losetup -d "$loop" || exit 95
+"$loop_tool" -d "$loop" || exit 95
 loop=
 
 /usr/bin/spiral-data-toggle enable "$SPIRAL_PART_DEV" || exit 96
 enabled=1
-loop=$(losetup --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV") || exit 97
+loop=$("$loop_tool" --find --show --sector-size "$SPIRAL_SECTOR_SIZE" --offset "$SPIRAL_STATE_OFFSET" --sizelimit "$SPIRAL_STATE_LENGTH" "$SPIRAL_PART_DEV") || exit 97
 [ "$(busybox cat "/sys/class/block/${loop##*/}/size")" = "$SPIRAL_STATE_SECTORS_512B" ] || exit 97
 
 # Seamless one-time offline ext4 expansion if the bounded write window grew above the existing ext4 size
 # Supports glibc-multiarch (Debian/Ubuntu), musl (Alpine), glibc /lib64 (Fedora/Arch), or initramfs e2fsprogs
-target_blocks_4k=$((SPIRAL_STATE_LENGTH / 4096))
 target_mib=$((SPIRAL_STATE_LENGTH / 1048576))
 size_diag="OVERLAY_SIZE_CHECK_SKIPPED"
 if command -v spiral_exec_e2fsprog >/dev/null 2>&1; then
-    cur_blocks=$(spiral_exec_e2fsprog "$lo" dumpe2fs -h "$loop" 2>/dev/null | busybox awk '/^Block count:/ {print $3; exit}') || cur_blocks=
     case "$cur_blocks" in
         ''|*[!0-9]*)
             size_diag="OVERLAY_SIZE_CHECK_SKIPPED"
