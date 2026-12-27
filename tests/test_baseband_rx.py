@@ -133,6 +133,13 @@ class BasebandRxAnalyzerTests(unittest.TestCase):
         self.assertIn("nanosleep", broker_c)
         self.assertNotIn("usleep(", broker_c)
 
+    def test_rejects_path_traversal_outside_allowed_roots(self):
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ValueError):
+                analyze_directory(Path("/etc"), Path(td) / "out")
+            with self.assertRaises(ValueError):
+                analyze_directory(Path(td), Path("/etc/spiral-should-fail"))
+
 
 if __name__ == "__main__":
     unittest.main()

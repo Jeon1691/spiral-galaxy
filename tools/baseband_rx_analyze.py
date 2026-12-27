@@ -24,6 +24,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
+try:
+    from tools._path_guard import ensure_child_path, sanitize_cli_path
+except ImportError:
+    from _path_guard import ensure_child_path, sanitize_cli_path
+
+SERIAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+
 PLMN_DIRECTORY: dict[tuple[str, str], str] = {
     ("001", "01"): "ITU-T Test Network (Lab)",
     ("999", "01"): "ITU-T Private/Test Network",
@@ -374,6 +381,8 @@ def _adb_cmd(serial: str | None, *args: str) -> list[str]:
         raise RuntimeError("adb binary not found in PATH")
     base = [adb_bin]
     if serial:
+        if not SERIAL_RE.fullmatch(serial) or serial.startswith("-"):
+            raise ValueError(f"Invalid ADB serial: {serial!r}")
         base.extend(["-s", serial])
     base.extend(args)
     return base
@@ -386,23 +395,30 @@ def _run_adb(serial: str | None, *args: str) -> str:
 
 def capture_live_adb(out_dir: Path, serial: str | None, radio_lines: int) -> tuple[str, str, str, str]:
     """Collect read-only telephony registry + radio logcat + modem props over ADB."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if not (1 <= radio_lines <= 50000):
+        raise ValueError(f"radio_lines must be in [1, 50000], got {radio_lines}")
+    safe_out = sanitize_cli_path(out_dir)
+    safe_out.mkdir(parents=True, exist_ok=True)
     model = _run_adb(serial, "shell", "getprop", "ro.product.model").strip()
     bb = _run_adb(serial, "shell", "getprop", "gsm.version.baseband").strip()
     tel = _run_adb(serial, "shell", "dumpsys", "telephony.registry")
     radio = _run_adb(serial, "logcat", "-b", "radio", "-d", "-v", "threadtime", "-t", str(radio_lines))
-    (out_dir / "telephony_registry.txt").write_text(tel, encoding="utf-8")
-    (out_dir / "radio_logcat.txt").write_text(radio, encoding="utf-8")
-    (out_dir / "device_props.txt").write_text(f"model={model}\nbaseband={bb}\n", encoding="utf-8")
+    ensure_child_path(safe_out, "telephony_registry.txt").write_text(tel, encoding="utf-8")
+    ensure_child_path(safe_out, "radio_logcat.txt").write_text(radio, encoding="utf-8")
+    ensure_child_path(safe_out, "device_props.txt").write_text(
+        f"model={model}\nbaseband={bb}\n", encoding="utf-8"
+    )
     return model, bb, tel, radio
 
 
 def analyze_directory(in_dir: Path, out_dir: Path) -> dict[str, Any]:
     """Analyze an offline capture directory containing telephony_registry.txt and radio_logcat.txt."""
-    tel_text = (in_dir / "telephony_registry.txt").read_text(encoding="utf-8")
-    radio_path = in_dir / "radio_logcat.txt"
+    safe_in = sanitize_cli_path(in_dir, must_exist=True)
+    safe_out = sanitize_cli_path(out_dir)
+    tel_text = ensure_child_path(safe_in, "telephony_registry.txt").read_text(encoding="utf-8")
+    radio_path = ensure_child_path(safe_in, "radio_logcat.txt")
     radio_text = radio_path.read_text(encoding="utf-8") if radio_path.is_file() else ""
-    props_path = in_dir / "device_props.txt"
+    props_path = ensure_child_path(safe_in, "device_props.txt")
     model, bb = "unknown", "unknown"
     if props_path.is_file():
         for line in props_path.read_text(encoding="utf-8").splitlines():
@@ -419,9 +435,13 @@ def analyze_directory(in_dir: Path, out_dir: Path) -> dict[str, Any]:
         "telephony": parse_telephony_registry(tel_text),
         "radio_logcat": parse_radio_logcat(radio_text),
     }
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    (out_dir / "report.md").write_text(render_markdown_report(report), encoding="utf-8")
+    safe_out.mkdir(parents=True, exist_ok=True)
+    ensure_child_path(safe_out, "report.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+    ensure_child_path(safe_out, "report.md").write_text(
+        render_markdown_report(report), encoding="utf-8"
+    )
     return report
 
 
