@@ -1,0 +1,201 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>SpiralGalaxy · 5G Observatory</title>
+<style>
+:root{--navy:#122b42;--blue:#2162bb;--teal:#04756c;--line:#d9e2ea;--ink:#152e43;--dim:#516579;--warn:#ae4616}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f3f6f8;font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:var(--navy);color:white}
+header div,main{width:min(1170px,94%);margin:auto}
+header div,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header div{padding:17px 0;letter-spacing:.02em}
+header small{margin-left:auto;color:#b5dfeb}
+main{padding:26px 0 42px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,4vw,36px);letter-spacing:-.04em}
+h2{font-size:20px;letter-spacing:-.02em}
+p,small,label{color:var(--dim);font-size:14px}
+.row{justify-content:space-between}
+select{background:white;color:var(--ink);border:1px solid #a7bac9;border-radius:6px;font:inherit;padding:7px 12px;margin-left:6px}
+select:focus-visible,button:focus-visible{outline:3px solid #a54410;outline-offset:3px}
+section{background:white;border:1px solid var(--line);border-radius:12px;padding:21px;margin:18px 0}
+#metrics{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);margin-top:16px}
+.stat{padding:18px 0;min-width:0}
+.stat strong{display:block;font-size:clamp(20px,2.4vw,30px);letter-spacing:-.03em}
+.stat small{display:block}
+#verdict{font-weight:650;font-size:14px}
+.good{color:var(--teal)}
+.warn{color:var(--warn)}
+#plot{overflow-x:auto;padding-top:10px}
+#bars{display:flex;gap:4px;align-items:flex-end;padding:8px 4px 0;min-width:min-content;background:repeating-linear-gradient(to top,transparent 0 37px,#edf2f5 37px 38px)}
+#bars button{border:0;color:var(--dim);background:none;flex:1 0 23px;font:12px ui-monospace,monospace;padding:0;cursor:pointer;max-width:80px}
+#bars i{display:block;border-radius:4px 4px 0 0;background:var(--blue);margin-bottom:5px;opacity:.72}
+#bars button:hover i,#bars button[aria-pressed=true] i{opacity:1;box-shadow:inset 0 -5px var(--navy)}
+#bars .warning i{background:var(--warn)}
+#bars .warning{color:var(--warn);font-weight:bold}
+#bars .missing i{background:repeating-linear-gradient(135deg,var(--dim) 0 2px,transparent 2px 4px)}
+#detail{margin:12px 0;background:#eff5fb;border-radius:6px;padding:13px;font-weight:500;font-size:14px;overflow-wrap:anywhere}
+#traceIntro{margin:10px 0 15px}
+#stages{display:flex;gap:8px;flex-wrap:wrap}
+.stage{background:#e8f4f2;color:#0b645d;font-size:14px;border-radius:5px;padding:8px 14px}
+#events{list-style:none;margin:12px 0 0;padding:0}
+#events li{display:grid;grid-template-columns:145px 86px 1fr;align-items:center;border-top:1px solid #ecf0f5;padding:7px 0;font-size:14px;gap:9px}
+#events span{font:13px ui-monospace,monospace;text-align:right}
+.track{background:#e3edee;height:3px;margin:0 6px}
+.track i{display:block;position:relative;background:var(--teal);height:3px}
+.track i:after{content:"";position:absolute;right:-5px;top:-4px;border-radius:50%;background:var(--teal);width:11px;height:11px}
+footer{font-size:13px;color:var(--dim)}
+[hidden]{display:none!important}
+@media(max-width:800px){#metrics{grid-template-columns:repeat(2,1fr)}.stat{padding:10px 0}section{padding:16px}#events li{grid-template-columns:135px 60px 1fr;gap:6px;font-size:13px}#events span{font-size:12px}}
+</style>
+</head>
+<body>
+<header><div>
+<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="#77e0ca" stroke-width="2.1" stroke-linecap="round"><circle cx="14" cy="14" r="2"/><path d="M9 8a8 8 0 0 0 0 12M19 8a8 8 0 0 1 0 12M6 4a13 13 0 0 0 0 20M22 4a13 13 0 0 1 0 20"/></svg>
+<strong>SpiralGalaxy</strong><small>OFFLINE SNAPSHOT</small></div></header>
+<main>
+<noscript>Enable JavaScript for this local report, or open report.json.</noscript>
+<div class="row"><h1>5G Observatory</h1><label>UE profile <select id="profile"></select></label></div>
+<p id="scope"></p>
+<section aria-label="Benchmark">
+<div class="row"><h2 id="attempts"></h2><div id="verdict"></div></div>
+<div id="metrics"></div>
+<div class="row"><strong>Time to IPv4 · wall clock</strong><small id="range"></small></div>
+<div id="plot"><div id="bars"></div></div>
+<div id="detail" role="status"></div>
+<p>Select a trial to inspect its measurements. Orange marks an error or missing reply. Stripes indicate unavailable timing.</p>
+</section>
+<section aria-label="Separate protocol captures">
+<div class="row"><h2>Protocol timeline</h2><label id="tracePicker">newmodem <select id="trace"></select></label></div>
+<p id="traceIntro"></p>
+<div id="stages"></div>
+<ol id="events"></ol>
+</section>
+<footer>ZeroMQ lab · One CPU core equals 100%. Radio profiles use different bandwidth, duplex and scheduling. Compare repeat runs within the same profile.</footer>
+</main>
+<script id="data" type="application/json">/*REPORT*/</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const report = JSON.parse(byId("data").textContent);
+const format = (value, unit = "") => value == null ? "Unavailable" : value.toLocaleString("en-US", {maximumFractionDigits:2}) + unit;
+const count = (n, label) => n + " " + label + (n === 1 ? "" : "s");
+const newElement = (tag, text = "") => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+};
+function stat(label, value, hint) {
+    const item = newElement("div");
+    item.className = "stat";
+    item.append(newElement("small",label), newElement("strong",value),newElement("small",hint));
+    byId("metrics").append(item);
+}
+function showMetrics(g) {
+    byId("attempts").textContent = count(g.attempts,"benchmark trial");
+    const enough = g.attempts >= report.min_trials;
+    const verdict = byId("verdict");
+    verdict.className = enough ? (g.targets_met ? "good" : "warn") : "";
+    verdict.textContent = enough ? (g.targets_met ? "Targets met" : "Targets missed") : "Below " + report.min_trials + "-trial minimum";
+    byId("metrics").replaceChildren();
+    stat("With IPv4",g.attached + " / " + g.attempts,g.registered + " registered");
+    stat("ICMP replies",g.ping_sent ? g.ping_received + " / " + g.ping_sent : "Unavailable",format(g.ping_loss_pct,"% loss"));
+    stat("Median attach",format(g.median_attach_ms," ms"),count(g.attach_samples,"sample"));
+    stat("Weighted CPU",format(g.cpu_pct,"%"),count(g.cpu_samples,"sample"));
+    stat("Peak RSS",format(g.peak_rss_kib == null ? null : g.peak_rss_kib/1024," MiB"),count(g.rss_samples,"sample"));
+}
+function showBars(rows) {
+    const bars = byId("bars");
+    bars.replaceChildren();
+    const values = rows.map(r => r.ip_assigned ? r.attach_ms : null);
+    const peak = values.reduce((v,n) => Math.max(v,n || 0),0);
+    byId("range").textContent = peak ? "0 – " + format(peak," ms") : "No positive timings";
+    rows.forEach((row,index) => {
+        const button = newElement("button");
+        const height = values[index];
+        const bar = newElement("i");
+        const warning = row.error || row.ping_received < row.ping_sent;
+        if (warning) button.classList.add("warning");
+        if (height == null) button.classList.add("missing");
+        bar.style.height = Math.max(5,146 * (height || 0) / (peak || 1)) + "px";
+        const n = index + 1;
+        button.append(bar, String(n));
+        const detail = ["Trial " + n, row.registered ? "Registered" : "Unregistered",
+            row.ip_assigned ? "IPv4 · " + format(height," ms") : "No IPv4",
+            row.ping_sent ? row.ping_received + "/" + row.ping_sent + " replies" : "No confirmed probes",
+            "CPU time " + format(row.cpu_ms," ms"), "RSS " + format(row.peak_rss_kib," KiB")];
+        if (row.error) detail.push("Error · " + row.error);
+        button.title = detail.join("  ·  ");
+        button.setAttribute("aria-label",button.title);
+        button.setAttribute("aria-pressed","false");
+        button.onclick = () => {
+            const before = bars.querySelector('[aria-pressed="true"]');
+            if (before) before.setAttribute("aria-pressed","false");
+            button.setAttribute("aria-pressed","true");
+            byId("detail").textContent = button.title;
+        };
+        bars.append(button);
+    });
+    const initial = bars.querySelector(".warning") || bars.firstChild;
+    initial.click();
+    byId("plot").scrollLeft = initial.getBoundingClientRect().left - bars.getBoundingClientRect().left - byId("plot").clientWidth / 2;
+}
+function showTrace() {
+    const trace = report.traces[byId("trace").selectedIndex];
+    byId("tracePicker").hidden = !trace;
+    const intro = byId("traceIntro");
+    if (!trace) {
+        intro.textContent = "No protocol capture supplied. Trial summaries contain wall times only.";
+        return;
+    }
+    intro.textContent = "Separate capture, independent of the selected profile. The first two stages show durations. Event times start at connection and use simulated 1 ms slots.";
+    const stages = byId("stages");
+    stages.replaceChildren();
+    for (const [label,ms] of [["Camp through SIB1",trace.sib1_ms],["Connection",trace.connected_ms]]) {
+        const chip = newElement("span",label + " · " + format(ms," ms"));
+        chip.className = "stage";
+        stages.append(chip);
+    }
+    const names = {secure:"Security active", registered:"Registered", bearer:"Data bearer", online:"IPv4 online",
+        lost:"Link lost", released:"Released", refused:"Refused",moving:"Handover start",moved:"Handover arrival"};
+    const list = byId("events");
+    list.replaceChildren();
+    if (!trace.events.length) {
+        intro.textContent += " No timed connection events recorded.";
+        return;
+    }
+    const last = trace.events.at(-1).ms || 1;
+    for (const e of trace.events) {
+        const item = newElement("li");
+        const message = e.event === "reply" ? "Reply " + e.probe + " · " + e.rtt_ms + " ms RTT" : names[e.event];
+        const track = newElement("div");
+        track.className = "track";
+        const line = newElement("i");
+        line.style.width = e.ms / last * 100 + "%";
+        track.append(line);
+        item.append(newElement("div",message),newElement("span","+" + e.ms + " ms"),track);
+        list.append(item);
+    }
+}
+const profile = byId("profile");
+const trace = byId("trace");
+byId("scope").textContent = count(report.groups.reduce((s,g) => s + g.attempts,0),"trial")
+    + " across " + count(report.groups.length,"radio profile") + " · " + count(report.traces.length,"separate trace");
+report.groups.forEach(g => profile.add(new Option(g.ue + " · " + g.profile)));
+report.traces.forEach((t,i) => trace.add(new Option("Trace " + (i+1))));
+profile.onchange = () => {
+    const group = report.groups[profile.selectedIndex];
+    showMetrics(group);
+    showBars(group.trials);
+};
+trace.onchange = showTrace;
+profile.onchange();
+showTrace();
+</script>
+</body>
+</html>

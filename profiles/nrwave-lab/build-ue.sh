@@ -45,6 +45,10 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
     cargo build --frozen --release --target "$target" -p nrwave --features zmq --bin newmodem
     cargo test --frozen --target "$target" -p nrwave --features zmq --test live_cell \
         --no-run --message-format=json > "$scratch/artifacts.jsonl"
+    # Only nr-move uses the lab-specific PLMN, target evidence and radio timing.
+    git apply "$tools/../profiles/nrwave-lab/mobility/move.patch"
+    cargo test --frozen -p nrwave --features zmq --lib --test live_cell
+    cargo build --frozen --release --target "$target" -p newmodem-lab --bin newmodem-lab
 )
 iq=$(python3 -I - "$scratch/artifacts.jsonl" <<'PY'
 import json
@@ -62,5 +66,6 @@ PY
 
 mkdir -- "$out"
 install -m 0755 "$CARGO_TARGET_DIR/$target/release/newmodem" "$out/nr-ue"
+install -m 0755 "$CARGO_TARGET_DIR/$target/release/newmodem-lab" "$out/nr-move"
 install -m 0755 "$iq" "$out/iq-test"
 echo "NRWAVE_BUILD_OK commit=$pin target=$target"

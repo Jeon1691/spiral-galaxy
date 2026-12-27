@@ -1,0 +1,64 @@
+diff --git a/lab/src/bin/newmodem-lab.rs b/lab/src/bin/newmodem-lab.rs
+index c4dba58..4d133d3 100644
+--- a/lab/src/bin/newmodem-lab.rs
++++ b/lab/src/bin/newmodem-lab.rs
+@@ -184,3 +184,3 @@ fn move_over(stations: [&str; 4], carrier: Carrier, sim: Sim, there: [u8; 4], co
+                 &format!(
+-                    r#"{{"cmd":"trigger_handover","serving_pci":1,"rnti":{address},"target_pci":2,"plmn":"99970","tac":1}}"#
++                    r#"{{"cmd":"trigger_handover","serving_pci":1,"rnti":{address},"target_pci":2,"plmn":"00101","tac":7}}"#
+                 ),
+@@ -190,2 +190,3 @@ fn move_over(stations: [&str; 4], carrier: Carrier, sim: Sim, there: [u8; 4], co
+         if (time - online) % PAUSE == PAUSE - 1 && connected.send(&net::ping(here, there, number)) {
++            println!("{time:5} ms  sent {number} on pci {}", connected.cell().pci.get());
+             sent.push(time);
+@@ -201,3 +202,6 @@ fn move_over(stations: [&str; 4], carrier: Carrier, sim: Sim, there: [u8; 4], co
+     );
+-    connected.linger(20).map(|()| back[1] > 0).or_else(failed)
++    let target = connected.cell().pci.get();
++    let same_ip = here.is_some() && here == connected.address();
++    println!("final pci {target} same_ip {same_ip}");
++    connected.linger(20).map(|()| back[1] > 0 && target == 2 && same_ip).or_else(failed)
+ }
+diff --git a/src/phone.rs b/src/phone.rs
+index 8e4084c..790f0a9 100644
+--- a/src/phone.rs
++++ b/src/phone.rs
+@@ -382,2 +382,3 @@ impl<R: Radio> Connected<'_, R> {
+         if let Some(to) = self.session.moving() {
++            self.radio.finish_uplink()?;
+             self.move_to(to.pci, to.address, happened)?;
+diff --git a/src/radio.rs b/src/radio.rs
+index 6a93e2f..e5aa557 100644
+--- a/src/radio.rs
++++ b/src/radio.rs
+@@ -63,2 +63,7 @@ pub trait Radio {
+
++    /// Complete pending source-cell transmissions before searching the target.
++    fn finish_uplink(&mut self) -> Result<(), Self::Error> {
++        Ok(())
++    }
++
+     /// The oldest sample that can still be received. Before [`now`](Self::now)
+diff --git a/src/zmq.rs b/src/zmq.rs
+index 729ce9f..ac275e8 100644
+--- a/src/zmq.rs
++++ b/src/zmq.rs
+@@ -440,2 +440,11 @@ impl Radio for SimulatedRadio {
+
++    fn finish_uplink(&mut self) -> Result<(), Error> {
++        if let Some((start, burst)) = self.queue.back() {
++            let end = *start + burst.len() as u64;
++            println!("uplink drain samples {}", end - self.now);
++            self.advance(end, |_| {})?;
++        }
++        Ok(())
++    }
++
+     fn receive(&mut self, at: SampleTime, burst: &mut [Sample]) -> Result<(), Error> {
+@@ -681,2 +690,6 @@ mod tests {
+         assert!(matches!(radio.receive(SampleTime(1_400), &mut burst), Err(Error::Overlap(_))));
++        radio.finish_uplink().unwrap();
++        assert_eq!(radio.now(), SampleTime(1_600));
++        radio.finish_uplink().unwrap();
++        assert_eq!(radio.now(), SampleTime(1_600));
+         radio.receive(SampleTime(2_560), &mut burst).unwrap();

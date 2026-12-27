@@ -83,14 +83,17 @@ def iq_socket(reference):
 
 
 @contextmanager
-def station(name, iq, reference):
+def station(name, iq, reference, *, config=None):
     cfg = "/lab/reference/gnb.yaml" if reference else "/lab/gnb.yaml"
+    if config is not None:
+        cfg = "/cell.yaml"
+        iq = [*iq, *binary(config, cfg)]
     container = docker(*BASE, "-d", "--network", f"container:{name}", "--user", "0",
                        *MOUNT, *iq, "--entrypoint", "stdbuf", IMAGE, "-oL", "gnb", "-c", cfg)
     try:
         for _ in range(55):
             if "gNB started" in docker("logs", container):
-                yield
+                yield container
                 return
             time.sleep(0.15)
         raise RuntimeError("OCUDU did not start")

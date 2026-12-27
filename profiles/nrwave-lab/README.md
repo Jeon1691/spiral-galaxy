@@ -28,7 +28,11 @@ Skip the Docker build if the RAN image already contains `gnb`, `srsue`,
 image. The build script checks out a fixed upstream commit in a temporary
 directory. To use an existing local Git clone set `NRWAVE_SOURCE` to its
 directory. Cargo runs with the upstream lockfile and network disabled.
-Upstream code and binaries stay outside the SpiralGalaxy source tree.
+The build produces the unmodified `nr-ue` and `iq-test` first. It then applies
+the [mobility patch](mobility/move.patch) to the private checkout, runs the
+host library and recorded-cell tests, and builds the separate `nr-move` lab
+binary. This step needs a host Rust linker and loopback sockets. The patch
+is described in the [integration report](../../docs/NRWAVE-INTEGRATION.md).
 See [upstream licensing and third-party notices](https://github.com/HeroesLament/newmodem/blob/68d3b533c653906fca58b8353e505f27dad5e092/THIRD_PARTY.md)
 before redistributing those artifacts.
 
@@ -96,5 +100,20 @@ logs go into the report. Rebuild a summary without Docker with
 `python3 tools/nrwave_benchmark.py --from-dir "$work/series/trials" --out "$work/recheck"`.
 An incomplete series cannot establish the 30-run target.
 
-See the [measured ARM64 run](../../docs/NRWAVE-BENCHMARK.md) for the hardware
-boundary and observed results.
+## Extended checks
+
+Run all virtual scenarios once with the same build. The script creates a
+new results directory and prints its location before starting. It runs both
+single-UE smoke checks, four two-UE attenuation settings, a two-gNB handover
+and a dashboard with the handover and baseline pair traces. It exits on the
+first failure and retains completed results.
+
+```sh
+sh profiles/nrwave-lab/verify.sh "$work/bin"
+```
+
+For the full 60-trial dashboard, supply `"$work/series/trials"` as the input
+to [5G Observatory](../../docs/NRWAVE-OBSERVATORY.md). The
+[integration report](../../docs/NRWAVE-INTEGRATION.md) separates the
+[benchmark](../../docs/NRWAVE-BENCHMARK.md), [multi-UE](../../docs/NRWAVE-MULTIUE.md),
+mobility and [ESP32-S3](../../docs/NRWAVE-ESP32.md) results.
