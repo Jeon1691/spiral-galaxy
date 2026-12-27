@@ -148,7 +148,37 @@ class Ran5gLabTests(unittest.TestCase):
             ROOT / "profiles/ran-5g/Dockerfile.ran-zmq-uhd-arm64"
         ).read_text(encoding="utf-8")
         self.assertIn("FFTW_ESTIMATE", dockerfile)
+        self.assertIn("spiral-zmq-rf-broker", dockerfile)
         self.assertIn("USER ranlab", dockerfile)
+
+    def test_expanded_multislice_lab_script_renders_all_configs(self):
+        script = ROOT / "profiles/ran-5g/run-5g-sa-expanded-lab.sh"
+        self.assertTrue(script.is_file())
+        syntax = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "expanded"
+            res = subprocess.run(
+                ["sh", str(script), "verify-local", str(out_dir)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("VERIFY_LOCAL_OK files=7", res.stdout)
+            self.assertIn("--unmute-blocks 0,100", res.stdout)
+            gnb = (out_dir / "gnb_multislice.yaml").read_text(encoding="utf-8")
+            self.assertIn("sst: 2", gnb)
+            self.assertIn("sd: 1", gnb)
+            ue2 = (out_dir / "ue2_urllc.conf").read_text(encoding="utf-8")
+            self.assertIn("apn = urllc", ue2)
+            self.assertIn("nssai-sst = 2", ue2)
+            self.assertIn("nssai-sd = 1", ue2)
+            s2 = (out_dir / "sec_s2_badk.conf").read_text(encoding="utf-8")
+            self.assertIn("00000000000000000000000000000000", s2)
+            caddy = (out_dir / "caddy-5gc-metrics.snippet").read_text(encoding="utf-8")
+            self.assertIn("handle_path /5gc/*", caddy)
+            self.assertIn("10.77.0.2:9090", caddy)
 
     def test_spiral_usb_role_script_fail_safe_guard_and_policy_switch(self):
         script = ROOT / "profiles/ran-5g/spiral-usb-role.sh"

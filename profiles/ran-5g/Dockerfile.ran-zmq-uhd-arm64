@@ -64,7 +64,13 @@ RUN git clone --filter=blob:none https://github.com/srsran/srsRAN_4G.git /src/sr
     && mkdir -p /opt/ran/lib \
     && find /src/srsRAN_4G/build /src/ocudu/build -name '*.so*' -exec cp -a {} /opt/ran/lib/ \;
 
-# 3. Runtime stage (non-root Debian 12 ARM64 image)
+# 3. Build native multi-UE ZeroMQ complex-float RF summing broker
+COPY profiles/ran-5g/spiral-zmq-rf-broker.c /src/spiral-zmq-rf-broker.c
+RUN gcc -O3 -Wall -Wextra -Werror /src/spiral-zmq-rf-broker.c \
+        -o /opt/ran/bin/spiral-zmq-rf-broker -pthread -lzmq -lm \
+    && strip /opt/ran/bin/spiral-zmq-rf-broker
+
+# 4. Runtime stage (non-root Debian 12 ARM64 image)
 FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -94,8 +100,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /opt/ran/bin/gnb /usr/local/bin/gnb
 COPY --from=builder /opt/ran/bin/srsue /usr/local/bin/srsue
+COPY --from=builder /opt/ran/bin/spiral-zmq-rf-broker /usr/local/bin/spiral-zmq-rf-broker
 COPY --from=builder /opt/ran/lib/ /usr/local/lib/
-RUN ldconfig && ! ldd /usr/local/bin/gnb /usr/local/bin/srsue | grep -q "not found"
+RUN ldconfig && ! ldd /usr/local/bin/gnb /usr/local/bin/srsue /usr/local/bin/spiral-zmq-rf-broker | grep -q "not found"
 
 USER ranlab
 WORKDIR /etc/ran

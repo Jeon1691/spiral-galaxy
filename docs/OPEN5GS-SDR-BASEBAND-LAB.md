@@ -192,3 +192,58 @@ To run a physical USRP B210 / BladeRF 2.0 / LimeSDR continuously while keeping t
    spiral-usb-role status              # verify max77705-charger online=1 & icl_uA
    spiral-usb-role confirm             # once verified, keep Wi-Fi guard active without lease timeout
    ```
+
+---
+
+## 9. Expanded Multi-Slice 5G SA Testbed: Simultaneous 2-UE Dual-Slice (`eMBB` + `URLLC`), Cross-Slice Firewall & 3GPP Security Suite
+
+Without purchasing an SDR or running heavy GNU Radio Python flowgraphs, the `SM-G988N ↔ SM-G991N ↔ SM-G955N` 5G SA lab extends into a **dual-slice, multi-UE, security-verified 5G testbed**:
+
+### Architecture & Native ARM64 Multi-UE ZeroMQ RF Summing Broker
+- **Open5GS Dual-Slice Core** (applied live on physical `SM-G991N` `10.77.0.2` and verified end-to-end on ARM64):
+  - **Slice 1 (`eMBB`)**: `SST=1`, `DNN=internet`, `ogstun` (`10.45.0.0/16`), `5QI=9` (`ARP=8`), subscriber `001010000000001`.
+  - **Slice 2 (`URLLC`)**: `SST=2`, `SD=000001`, `DNN=urllc`, `ogstun2` (`10.46.0.0/16`), `5QI=7` (`ARP=2`), subscriber `001010000000002`.
+  - **Dual-Slice Subscriber**: `001010000000003` subscribed to both `SST=1` and `SST=2/SD=000001`.
+  - **Cross-Slice Isolation (`nftables`)**: `table ip spiral_5gc_slice_fw` drops forwarded traffic between `10.45.0.0/16` (`ogstun`) and `10.46.0.0/16` (`ogstun2`) in both directions.
+- **Native ARM64 C ZeroMQ Broker ([`profiles/ran-5g/spiral-zmq-rf-broker.c`](../profiles/ran-5g/spiral-zmq-rf-broker.c))**:
+  - Compiles to a **`67 KiB`** stripped ARM64 binary (`-O3 -mcpu=cortex-a77 -Wall -Wextra -Werror`) baked into [`Dockerfile.ran-zmq-uhd-arm64`](../profiles/ran-5g/Dockerfile.ran-zmq-uhd-arm64).
+  - Performs lockstep `11520`-sample (`92,160 B` @ `11.52 Msps`) DL fan-out with per-UE programmable dB path-loss (`--gain-db 0,-6`) and coherent UL `complex<float>` summing.
+  - Solves two subtle 3GPP RF/ZMQ edge cases cleanly: `--wait-ues 2` synchronizes both UEs to gNB block `0` (`ta=0`), while `--unmute-blocks 0,100` mutes `UE-2` for `100` subframes (`100 ms`) so `UE-1` finishes PRACH on `tti=174` (`c-rnti=0x4601`) and `UE-2` completes cell search cleanly before transmitting PRACH on the next PRACH occasion `tti=334` (`c-rnti=0x4602`) with zero RACH contention collision.
+- **Config Renderer & S8+ Prometheus Federation ([`profiles/ran-5g/run-5g-sa-expanded-lab.sh`](../profiles/ran-5g/run-5g-sa-expanded-lab.sh))**:
+  - Generates `gnb_multislice.yaml`, `ue1_embb.conf`, `ue2_urllc.conf`, 3 negative-security UE profiles (`sec_s1_rogue.conf`, `sec_s2_badk.conf`, `sec_s3_badslice.conf`), and `caddy-5gc-metrics.snippet` (`handle_path /5gc/* -> reverse_proxy 10.77.0.2:9090`) so Galaxy S8+ (`10.77.0.1`) federates Open5GS AMF Prometheus metrics alongside cluster health.
+
+### Verified ARM64 End-to-End Results (Open5GS 2.7.2 + OCUDU `dd68007` + `srsUE` `a5ed6e7` + `tshark`)
+
+| Verification Case | Decoded 3GPP Signaling (`tshark` on `gnb_ngap.pcap`) & Measured Outcome |
+|---|---|
+| **Simultaneous 2-UE Dual-Slice Attach** (`--wait-ues 2 --gain-db 0,-6 --unmute-blocks 0,100`) | Both UEs attached in **`2.04 s`** (`32` NGAP/NAS frames): `UE-1` (`eMBB SST=1`, `0 dB`, `tti=174`, `C-RNTI 0x4601`, `ta=0`) → **`10.45.0.2`** (`ogstun`); `UE-2` (`URLLC SST=2/SD=000001`, `-6 dB`, `tti=334`, `C-RNTI 0x4602`, `ta=0`) → **`10.46.0.2`** (`ogstun2`). Live AMF Prometheus metrics: **`gnb 1`**, **`ran_ue 2`**, **`amf_session 2`**, **`rm_reginitsucc 2`** |
+| **Simultaneous Dual-Slice User-Plane Ping** | `UE-1 → 10.45.0.1` (`ogstun`): **`5/5 (0% loss)`**, avg `86.495 ms`; `UE-2 → 10.46.0.1` (`ogstun2`): **`5/5 (0% loss)`**, avg `83.647 ms` running concurrently |
+| **Cross-Slice Firewall Isolation (`nftables`)** | `UE-1 (10.45.0.2) → UE-2 (10.46.0.2)`: **`0/3 (100% packet loss)`**; `nft list table ip spiral_5gc_slice_fw` confirmed **`ip saddr 10.45.0.0/16 ip daddr 10.46.0.0/16 counter packets 3 bytes 252 drop`** |
+| **Security `S1`: Rogue / Unknown IMSI (`001010000000099`)** | `InitialUEMessage (Registration request)` → **`DownlinkNASTransport, Registration reject (PLMN not allowed)`** (3GPP 5GMM Cause `#11`, `3.6 ms`) → `UEContextRelease`; Prometheus: `fivegs_amffunction_rm_reginitfail{cause="11"} 1` |
+| **Security `S2`: Wrong Milenage Key `K` (`001010000000003`)** | `Authentication request` → **`UplinkNASTransport, Authentication failure (MAC failure)`** (3GPP 5GMM Cause `#20`) → **`DownlinkNASTransport, Authentication reject`** → `UEContextRelease`; Prometheus: `fivegs_amffunction_amf_authfail{cause="20"} 1`, `fivegs_amffunction_amf_authreject 1` |
+| **Security `S3`: Unauthorized Slice (`001010000000001` eMBB-only requesting `URLLC SST=2/SD=1`)** | 5G-AKA passes (`Registration complete`), then AMF rejects PDU session with **`DNN Not Supported OR Not Subscribed in the Slice`**, sends zero `PDUSessionResourceSetupRequest`, and tears down RRC/UE context (`UEContextReleaseComplete`) |
+
+---
+
+## 10. Passive Phone Baseband RX Observation & Commercial Network Cell Signal Analysis
+
+For legal, zero-TX cellular RF research on any unmodified Android smartphone (no SDR, no root required), SpiralGalaxy provides a strictly **read-only passive RX observer**:
+
+- **Analyzer CLI**: [`tools/baseband_rx_analyze.py`](../tools/baseband_rx_analyze.py) (Python stdlib-only, supports both `--live-adb` and `--from-dir` offline replay).
+- **One-Command Capture Wrapper**: [`profiles/ran-5g/baseband-rx-observe.sh`](../profiles/ran-5g/baseband-rx-observe.sh).
+
+### What It Decodes (Zero RF Transmission, Zero Device Mutation)
+1. **3GPP Frequency & Band Mapping**: Converts `NR-ARFCN` per **3GPP TS 38.104** (FR1 `< 3 GHz`, FR1 C-band `3–24.25 GHz` such as `n78 3.5 GHz`, FR2 mmWave `n257`/`n258`) and `E-ARFCN` per **3GPP TS 36.101** (`B1`/`B3`/`B5`/`B7`/`B8`/`B28`/`B38`/`B41`…) into exact MHz center frequencies.
+2. **Carrier & Lab PLMN Decoding**: Resolves commercial carriers (e.g., Korean `450-05` SKT, `450-06` LG U+, `450-08` KT, US/JP carriers) and ITU-T test PLMNs (`001-01`, `999-xx`).
+3. **5G Deployment Classification**: Automatically distinguishes **`5G-SA`**, **`5G-NSA (EN-DC)`**, **`LTE (EN-DC Ready)`**, and **`LTE-Only`** from serving/neighbor `CellInfoNr`/`CellInfoLte`, `nrState`, `isEndcAvailable`, and `getRilDataRadioTechnology`.
+4. **RF Link Quality & Cell Geometry**: Grades `SS-RSRP`/`SS-RSRQ`/`SS-SINR` (`excellent`, `good`, `fair`, `cell-edge`) and computes LTE Timing Advance upper-bound distance (`TA * 78.12 m`).
+5. **Baseband Signaling Timeline & Optional Modem Diag Check**: Extracts `RRC`, `NAS`, `NR_SA`, `EN-DC`, `HANDOVER`, `PAGING`, `SIB`, and `REJECT`/`CAUSE` lines from `logcat -b radio`, and performs a read-only presence check for `/dev/umts_dm0` (Samsung Shannon SCAT) or `/dev/diag` (Qualcomm QCDM SCAT) for deeper OTA RRC/NAS PCAP analysis on rooted lab devices.
+
+### Quick Usage (Any USB-Debugging Android Handset)
+```sh
+# Live passive RX capture from a connected Android phone (writes report.json + report.md)
+sh profiles/ran-5g/baseband-rx-observe.sh ./baseband-rx-capture
+
+# Re-analyze an archived capture directory offline
+python3 tools/baseband_rx_analyze.py --from-dir ./baseband-rx-capture --out ./baseband-rx-report
+```

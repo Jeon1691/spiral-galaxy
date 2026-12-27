@@ -28,7 +28,10 @@ flowchart LR
 | [`../../tools/gen_5g_lab.py`](../../tools/gen_5g_lab.py) | Fail-closed generator producing Open5GS 5GC YAMLs, `ogstun-setup.sh`, `provision-test-ue.sh` (with `pySim-prog` command), `gnb-sdr.yaml`, `gnb-zmq.yaml`, `ue-zmq.conf`, `verify-sctp-kernel.sh`, `capture-baseband-test.sh`, and `run-open5gs-podman.sh` |
 | [`Dockerfile.open5gs-arm64`](Dockerfile.open5gs-arm64) | Non-root Debian 12 ARM64 container build for Open5GS `v2.7.2` |
 | [`Dockerfile.srsran-gnb-arm64`](Dockerfile.srsran-gnb-arm64) | Non-root Debian 12 ARM64/x86_64 container build for `srsRAN_Project` (`UHD` + `ZeroMQ` + `SoapySDR` tools + `tshark`) |
-| [`Dockerfile.ran-zmq-uhd-arm64`](Dockerfile.ran-zmq-uhd-arm64) | Non-root Debian 12 ARM64 build for **OCUDU gNB (`dd68007`) + `srsUE` (`a5ed6e7`)** tuned for Snapdragon 865 (`cortex-a77+crypto`, `FFTW_ESTIMATE` `< 1 s` init, ZMQ + UHD plugins) |
+| [`Dockerfile.ran-zmq-uhd-arm64`](Dockerfile.ran-zmq-uhd-arm64) | Non-root Debian 12 ARM64 build for **OCUDU gNB (`dd68007`) + `srsUE` (`a5ed6e7`) + `spiral-zmq-rf-broker`** tuned for Snapdragon 865 (`cortex-a77+crypto`, `FFTW_ESTIMATE` `< 1 s` init, ZMQ + UHD plugins) |
+| [`spiral-zmq-rf-broker.c`](spiral-zmq-rf-broker.c) | Lightweight native C multi-UE ZeroMQ `complex<float>` RF summing broker (DL fan-out + per-UE dB path-loss + UL coherent summing + dynamic UE hot-join/disconnect without GNU Radio overhead) |
+| [`run-5g-sa-expanded-lab.sh`](run-5g-sa-expanded-lab.sh) | Config renderer & verifier for dual-slice (`eMBB SST=1` + `URLLC SST=2/SD=000001`), simultaneous 2-UE attach, and 3-case 5G-AKA/slice security rejection tests |
+| [`baseband-rx-observe.sh`](baseband-rx-observe.sh) | Read-only passive phone baseband RX observer wrapping [`../../tools/baseband_rx_analyze.py`](../../tools/baseband_rx_analyze.py) (ADB `telephony.registry` + `logcat -b radio` + 3GPP ARFCN/EARFCN/PLMN/EN-DC/SA analyzer + optional SCAT diag check) |
 | [`spiral-usb-role.sh`](spiral-usb-role.sh) | Fail-safe USB-C dual-role controller (`peripheral` / `host` / `auto` / `confirm`) with Wi-Fi health guard & `--lease` dead-man's-switch watchdog for USB 3.0 SDR attachment on `SM-G988N` (`r14c-usb3-otg`) |
 
 ---
