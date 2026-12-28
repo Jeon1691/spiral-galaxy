@@ -9,6 +9,21 @@ permissions:
   contents: read
 
 jobs:
+  nrwave-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-unknown-linux-musl
+      - name: Replay recorded cells and cross-build the ARM64 UE and mobility lab
+        run: |
+          sh profiles/nrwave-lab/build-ue.sh "$RUNNER_TEMP/nrwave-bin"
+          python3 -IB profiles/nrwave-lab/esp32-s3/build.py --host-only --out "$RUNNER_TEMP/nrwave-small"
+
   verify:
     runs-on: ubuntu-latest
     steps:
@@ -59,7 +74,16 @@ jobs:
           for f in tools/collect-physical-boot.sh tools/g955n-check-install-readiness.sh tools/g955n-restore-ram.sh tools/g955n-usb.sh tools/validate-vm.sh; do
             bash -n "$f"
           done
+          for f in profiles/nrwave-lab/build-ue.sh profiles/nrwave-lab/verify.sh profiles/nrwave-lab/core/start.sh profiles/nrwave-lab/core/stop.sh; do
+            sh -n "$f"
+          done
+          bash -n profiles/nrwave-lab/core/services.sh
+          bash -n profiles/nrwave-lab/sample-phone.sh
           python3 -m py_compile \
+            tools/nrwave_handover.py tools/nrwave_multiue.py tools/nrwave_observatory.py \
+            profiles/nrwave-lab/esp32-s3/build.py profiles/nrwave-lab/multiue/pair.py \
+            tools/nrwave_benchmark.py tools/run_nrwave_lab.py \
+            profiles/nrwave-lab/trial.py profiles/nrwave-lab/reference/trial.py \
             tools/_path_guard.py tools/_sparse.py tools/fetch_upstream_patches.py tools/sboot_sparse.py tools/aosp_sparse.py \
             tools/pack_boot.py tools/pack_gki_v4.py tools/model_gate.py \
             tools/gen_cluster_mesh.py tools/gen_5g_lab.py tools/build_release.py tools/run_qemu_scaffold.py \

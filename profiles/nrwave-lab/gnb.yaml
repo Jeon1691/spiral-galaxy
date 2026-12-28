@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Virtual n53 cell. Confined to the lab's loopback network namespace.
+cu_cp:
+  amf:
+    addr: 127.0.0.5
+    bind_addr: 127.0.0.100
+    supported_tracking_areas:
+      - tac: 7
+        plmn_list:
+          - plmn: "00101"
+            tai_slice_support_list:
+              - sst: 1
+ru_sdr:
+  device_driver: zmq
+  device_args: tx_port=tcp://127.0.0.1:4556,rx_port=tcp://127.0.0.1:4557,base_srate=7.68e6
+  srate: 7.68
+  tx_gain: 0
+  rx_gain: 0
+cell_cfg:
+  pci: 1
+  dl_arfcn: 497800
+  band: 53
+  channel_bandwidth_MHz: 5
+  common_scs: 15
+  plmn: "00101"
+  tac: 7
+  tdd_ul_dl_cfg:
+    dl_ul_tx_period: 5
+    nof_dl_slots: 3
+    nof_dl_symbols: 10
+    nof_ul_slots: 1
+    nof_ul_symbols: 2
+  pdcch:
+    dedicated:
+      ss2_type: ue_dedicated
+      dci_format_0_1_and_1_1: false
+      ss2_n_candidates: [0, 0, 0, 1, 0]
+      coreset1_duration: 2
+  pucch:
+    formats: f0_and_f2
+    nof_cell_csi_res: 0
+    sr_period_ms: 10
+  csi:
+    csi_rs_enabled: false
+  prach:
+    prach_config_index: 4
+  pdsch: { mcs_table: qam64, max_ue_mcs: 4 }
+  pusch: { mcs_table: qam64, max_ue_mcs: 4 }
+log:
+  filename: /run/nrwave/gnb.log
+  all_level: warning
+  hex_max_size: 0

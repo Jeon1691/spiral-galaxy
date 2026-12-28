@@ -47,6 +47,8 @@ flowchart LR
 >
 > **Full Evidence Reports**: [3-Phone Wall-Power, Thermal & Outage-Recovery Report](docs/HOMELAB-RESILIENCE-REPORT-20261226.md) · [S21 Qualification & HA Cluster](docs/G991N-QUALIFICATION-20261225.md) · [Open5GS 5GC + SDR/Baseband Lab](docs/OPEN5GS-SDR-BASEBAND-LAB.md) · [20-Distro Multi-OS Guide](docs/MULTI-OS-ROOTFS.md)
 >
+> The [nrwave lab](profiles/nrwave-lab/README.md) runs a Rust UE and srsUE against simulated cells and Open5GS. The [integration report](docs/NRWAVE-INTEGRATION.md) covers the Galaxy S20 Ultra, concurrent UEs, virtual handover, Prometheus and recorded signal replay on an ESP32-S3.
+>
 > **Website & Artifacts**: **[spiral-galaxy.develicit.dev](https://spiral-galaxy.develicit.dev)** · **[English GitHub Wiki](https://github.com/Jeon1691/spiral-galaxy/wiki)** · `docker pull ghcr.io/jeon1691/spiral-galaxy-builder:latest`
 
 ---
