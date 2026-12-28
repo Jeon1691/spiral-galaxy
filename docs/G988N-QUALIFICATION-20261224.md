@@ -2,6 +2,8 @@
 
 **Status: QUALIFIED ON PHYSICAL SM-G988N (`samsung,z3q`, Qualcomm Snapdragon 865 `SM8250` / `kona`, `LUC`/`KOO`, `ro.revision=15`) — SpiralGalaxy's first Qualcomm port. Autonomous cold-boot native Debian 12 ARM64 server over Wi-Fi IPv6 SSH (`en0`) verified across 4 consecutive physical `6.18.0-spiral-g988n-r11` `DISK_OVERLAY` cold boots (Boot 0 + B1–B3), including a host-USB-unattached B3 cold boot completing in 14 seconds.**
 
+For the later R14c internal modem experiment, see the [SDX55M qualification report](G988N-MODEM.md).
+
 ## 1. Hardware Root Causes Resolved (R1 → R11)
 
 | Milestone | Hardware Symptom Observed on SM-G988N | Verified Root Cause | Surgical Fix |
