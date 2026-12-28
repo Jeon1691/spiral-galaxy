@@ -14,7 +14,7 @@ No run used a carrier network, a physical SIM or an RF transmitter.
 | [Concurrent UEs](NRWAVE-MULTIUE.md) | 12/12 pairs on one cell, 24/24 sessions and 120/120 replies | Three trials per attenuation setting at 0, 3, 6 and 12 dB |
 | [Inter-gNB handover](#inter-gnb-handover) | 5/5 moves retained the address, 285/285 replies | One UE, two independent simulated n53 gNBs and a fresh Open5GS core per run |
 | [S20 Ultra telemetry](#s20-ultra-telemetry) | 3/3 additional sessions, 15/15 replies | Short USB runs, 12 CPU thermal zones and one battery sensor |
-| [ESP32-S3](NRWAVE-ESP32.md) | 3/3 host replay tests, two linked Xtensa ELFs | Cross-build only. Board execution and RF remain untested |
+| [ESP32-S3](NRWAVE-ESP32.md) | 3/3 host tests, then 10/10 cell searches and 10/10 SIB1 checks on the board | Physical RAM replay on 2026-12-28 with recorded IQ. No RF or flash writes |
 
 ## Reproduce the virtual checks
 
