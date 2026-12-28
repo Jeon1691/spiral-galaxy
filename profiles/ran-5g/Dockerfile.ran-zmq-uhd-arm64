@@ -90,6 +90,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libzmq5 \
     lksctp-tools \
     procps \
+    python3 \
     tcpdump \
     uhd-host \
     usbutils \
