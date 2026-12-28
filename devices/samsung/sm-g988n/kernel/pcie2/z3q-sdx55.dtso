@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+/*
+ * The r14c base was built without __symbols__. build.py verifies all
+ * external phandles against the disabled board tree before compilation.
+ */
+&{/soc@0/pinctrl@f100000} {
+	mdm_rx: mdm-to-ap-state {
+		pins = "gpio1", "gpio3";
+		function = "gpio";
+		drive-strength = <8>;
+		input-enable;
+		bias-disable;
+	};
+
+	mdm_err: mdm-errfatal-state {
+		pins = "gpio57";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+		output-low;
+	};
+
+	mdm_status: mdm-status-state {
+		pins = "gpio56";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+		output-high;
+	};
+};
+
+&{/soc@0/phy@1c16000} {
+	vdda-phy-supply = <0x5e>; /* vreg_l5a_0p88 */
+	vdda-pll-supply = <0x5f>; /* vreg_l9a_1p2 */
+	status = "okay";
+};
+
+&{/soc@0/pcie@1c10000} {
+	pinctrl-0 = <0x63 &mdm_rx &mdm_err &mdm_status>;
+	status = "okay";
+};
