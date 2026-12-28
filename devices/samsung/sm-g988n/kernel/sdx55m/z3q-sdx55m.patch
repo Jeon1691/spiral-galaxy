@@ -1,0 +1,221 @@
+SPDX-License-Identifier: GPL-2.0-only
+Subject: [PATCH] bus: mhi: host: gate the SM-G988N flashless SDX55M profile
+
+The Qualcomm subsystem ID overlaps the existing Foxconn match.
+Retain the original table and require the separate z3q-match.h guard.
+Channel and event routing adapted from Dawid Wróbel's SDX55M RFC.
+Link: https://lore.kernel.org/r/20261211-work-sdx55m-rfc-b4-v1-2-760486466777@dawidwrobel.com
+
+--- a/drivers/bus/mhi/host/pci_generic.c
++++ b/drivers/bus/mhi/host/pci_generic.c
+@@ -12,10 +12,18 @@
+ #include <linux/device.h>
+ #include <linux/mhi.h>
+ #include <linux/module.h>
++#include <linux/of.h>
++#include <linux/utsname.h>
+ #include <linux/pci.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/timer.h>
+ #include <linux/workqueue.h>
++
++#include "z3q-match.h"
++
++static bool z3q_sdx55m;
++module_param(z3q_sdx55m, bool, 0444);
++MODULE_PARM_DESC(z3q_sdx55m, "Enable the SM-G988N r14c flashless modem profile");
+ 
+ #define MHI_PCI_DEFAULT_BAR_NUM 0
+ 
+@@ -252,6 +260,61 @@
+ 		.offload_channel = false,	\
+ 		.channel = ch_num,		\
+ 	}
++
++/* SM-G988N session profile based on the SDX55M RFC by Dawid Wróbel. */
++static const struct mhi_channel_config z3q_sdx55m_channels[] = {
++	MHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 128, 1),
++	MHI_CHANNEL_CONFIG_DL_SBL(3, "SAHARA", 128, 1),
++	MHI_CHANNEL_CONFIG_UL(10, "SAHARA_EFS", 64, 1),
++	{
++		.num = 11,
++		.name = "SAHARA_EFS",
++		.num_elements = 64,
++		.event_ring = 1,
++		.dir = DMA_FROM_DEVICE,
++		.ee_mask = BIT(MHI_EE_AMSS),
++		.doorbell = MHI_DB_BRST_DISABLE,
++		.wake_capable = true,
++	},
++	MHI_CHANNEL_CONFIG_UL(14, "QMI", 64, 1),
++	MHI_CHANNEL_CONFIG_DL(15, "QMI", 64, 2),
++	MHI_CHANNEL_CONFIG_UL(20, "IPCR", 64, 2),
++	MHI_CHANNEL_CONFIG_DL_AUTOQUEUE(21, "IPCR", 64, 2),
++	MHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 512, 4),
++	MHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0", 512, 5),
++};
++
++static struct mhi_event_config z3q_sdx55m_events[] = {
++	/* Keep hardware rings at 4/5. Rings 3 and 6 reserve vector slots. */
++	MHI_EVENT_CONFIG_CTRL(0, 64),
++	MHI_EVENT_CONFIG_SW_DATA(1, 256),
++	MHI_EVENT_CONFIG_SW_DATA(2, 256),
++	MHI_EVENT_CONFIG_SW_DATA(3, 256),
++	/* Hardware channels request dedicated hardware event rings */
++	MHI_EVENT_CONFIG_HW_DATA(4, 1024, 100),
++	MHI_EVENT_CONFIG_HW_DATA(5, 2048, 101),
++	MHI_EVENT_CONFIG_SW_DATA(6, 64),
++};
++
++static const struct mhi_controller_config z3q_sdx55m_config = {
++	.max_channels = 128,
++	.timeout_ms = 12000,
++	.ready_timeout_ms = 90000,
++	.num_channels = ARRAY_SIZE(z3q_sdx55m_channels),
++	.ch_cfg = z3q_sdx55m_channels,
++	.num_events = ARRAY_SIZE(z3q_sdx55m_events),
++	.event_cfg = z3q_sdx55m_events,
++};
++
++static const struct mhi_pci_dev_info z3q_info = {
++	.name = "z3q-sdx55m",
++	.fw = "qcom/sdx55m/sbl1.mbn",
++	.config = &z3q_sdx55m_config,
++	.dma_data_width = 32,
++	.bar_num = MHI_PCI_DEFAULT_BAR_NUM,
++	.mru_default = 32768,
++	.no_m3 = true,
++};
+ 
+ static const struct mhi_channel_config mhi_qcom_qdu100_channels[] = {
+ 	MHI_CHANNEL_CONFIG_UL(0, "LOOPBACK", 32, 2),
+@@ -1033,6 +1096,7 @@
+ 	struct work_struct recovery_work;
+ 	struct timer_list health_check_timer;
+ 	unsigned long status;
++	bool z3q_flashless;
+ 	bool reset_on_remove;
+ };
+ 
+@@ -1053,8 +1117,8 @@
+ 			      enum mhi_callback cb)
+ {
+ 	struct pci_dev *pdev = to_pci_dev(mhi_cntrl->cntrl_dev);
+-
+-	/* Nothing to do for now */
++	struct mhi_pci_device *mhi_pdev = pci_get_drvdata(pdev);
++
+ 	switch (cb) {
+ 	case MHI_CB_FATAL_ERROR:
+ 	case MHI_CB_SYS_ERROR:
+@@ -1062,7 +1126,8 @@
+ 		pm_runtime_forbid(&pdev->dev);
+ 		break;
+ 	case MHI_CB_EE_MISSION_MODE:
+-		pm_runtime_allow(&pdev->dev);
++		if (!mhi_pdev->z3q_flashless)
++			pm_runtime_allow(&pdev->dev);
+ 		break;
+ 	default:
+ 		break;
+@@ -1150,6 +1215,9 @@
+ 	}
+ 
+ 	if (nr_vectors < mhi_cntrl->nr_irqs) {
++		if (mhi_cntrl_config == &z3q_sdx55m_config)
++			return -ENOSPC;
++
+ 		dev_warn(&pdev->dev, "using shared MSI\n");
+ 
+ 		/* Patch msi vectors, use only one (shared) */
+@@ -1190,6 +1258,17 @@
+ 	pm_runtime_put(mhi_cntrl->cntrl_dev);
+ }
+ 
++static int mhi_pci_power_up(struct mhi_pci_device *mhi_pdev)
++{
++	struct mhi_controller *mhi_cntrl = &mhi_pdev->mhi_cntrl;
++
++	/* Require PBL before every flashless power-up, including after reset. */
++	if (mhi_pdev->z3q_flashless && mhi_get_exec_env(mhi_cntrl) != MHI_EE_PBL)
++		return -ENODEV;
++
++	return mhi_sync_power_up(mhi_cntrl);
++}
++
+ static void mhi_pci_recovery_work(struct work_struct *work)
+ {
+ 	struct mhi_pci_device *mhi_pdev = container_of(work, struct mhi_pci_device,
+@@ -1222,7 +1301,7 @@
+ 	if (err)
+ 		goto err_try_reset;
+ 
+-	err = mhi_sync_power_up(mhi_cntrl);
++	err = mhi_pci_power_up(mhi_pdev);
+ 	if (err)
+ 		goto err_unprepare;
+ 
+@@ -1238,6 +1317,11 @@
+ err_unprepare:
+ 	mhi_unprepare_after_power_down(mhi_cntrl);
+ err_try_reset:
++	if (mhi_pdev->z3q_flashless) {
++		dev_err(&pdev->dev, "SM-G988N recovery stopped without a PCI reset\n");
++		return;
++	}
++
+ 	err = pci_try_reset_function(pdev);
+ 	if (err)
+ 		dev_err(&pdev->dev, "Recovery failed: %d\n", err);
+@@ -1306,6 +1390,16 @@
+ 	unsigned int dma_data_width;
+ 	int err;
+ 
++	switch (z3q_select_profile(pdev, z3q_sdx55m)) {
++	case Z3Q_REFUSE:
++		return -ENODEV;
++	case Z3Q_FLASHLESS:
++		info = &z3q_info;
++		break;
++	case Z3Q_GENERIC:
++		break;
++	}
++
+ 	dev_info(&pdev->dev, "MHI PCI device found: %s\n", info->name);
+ 
+ 	/* mhi_pdev.mhi_cntrl must be zero-initialized */
+@@ -1313,6 +1407,7 @@
+ 	if (!mhi_pdev)
+ 		return -ENOMEM;
+ 
++	mhi_pdev->z3q_flashless = info == &z3q_info;
+ 	INIT_WORK(&mhi_pdev->recovery_work, mhi_pci_recovery_work);
+ 
+ 	if (pdev->is_virtfn && info->vf_config)
+@@ -1383,7 +1478,7 @@
+ 		goto err_unregister;
+ 	}
+ 
+-	err = mhi_sync_power_up(mhi_cntrl);
++	err = mhi_pci_power_up(mhi_pdev);
+ 	if (err) {
+ 		dev_err(&pdev->dev, "failed to power up MHI controller\n");
+ 		goto err_unprepare;
+@@ -1430,7 +1525,7 @@
+ 	}
+ 
+ 	/* balancing probe put_noidle */
+-	if (pci_pme_capable(pdev, PCI_D3hot))
++	if (!mhi_pdev->z3q_flashless && pci_pme_capable(pdev, PCI_D3hot))
+ 		pm_runtime_get_noresume(&pdev->dev);
+ 
+ 	if (mhi_pdev->reset_on_remove)
+@@ -1490,7 +1585,7 @@
+ 		return;
+ 	}
+ 
+-	err = mhi_sync_power_up(mhi_cntrl);
++	err = mhi_pci_power_up(mhi_pdev);
+ 	if (err) {
+ 		dev_err(&pdev->dev, "failed to power up MHI controller\n");
+ 		mhi_unprepare_after_power_down(mhi_cntrl);

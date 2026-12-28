@@ -6,7 +6,7 @@ This directory holds the declarative port profile, Device Tree, kernel patches, 
 
 See [`docs/G988N-QUALIFICATION-20261224.md`](../../../docs/G988N-QUALIFICATION-20261224.md) for the complete physical bring-up and B1–B3 qualification report, and [`docs/G988N-PREFLIGHT.md`](../../../docs/G988N-PREFLIGHT.md) for the read-only preflight inventory.
 
-The [opt-in PCIe2 lab](kernel/pcie2/README.md) checks the separate r14c GIC MSI routing and SDX55M board overlay offline. The standard board build keeps PCIe2 disabled.
+The [opt-in PCIe2 lab](kernel/pcie2/README.md) checks the separate r14c GIC MSI routing and SDX55M board overlay offline. The standard board build keeps PCIe2 disabled. The [SDX55M host profile](kernel/sdx55m/README.md) documents the optional Linux 6.18 MHI patch and offline build.
 
 ## Hardware Profile Summary
 
