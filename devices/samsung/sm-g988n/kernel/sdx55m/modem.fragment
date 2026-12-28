@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Additional options for the r14c lab build. Keep the modem off at boot.
+CONFIG_PCI_MSI=y
+CONFIG_ARM_SMMU=y
+CONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT=y
+CONFIG_MHI_BUS=m
+CONFIG_MHI_BUS_PCI_GENERIC=m
+CONFIG_QRTR=m
+CONFIG_QRTR_MHI=m
+CONFIG_WWAN=m
+CONFIG_MHI_WWAN_CTRL=m
+CONFIG_MHI_NET=m
