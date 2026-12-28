@@ -16,6 +16,9 @@ Contributions are welcome — especially new device catalog entries, hardware br
 
 ## Local Checks Before Opening a PR
 
+The SM-G988N PCIe2 tests need `dtc`, `fdtget`, `fdtput` and `fdtoverlay`.
+Install `device-tree-compiler` on Debian or Ubuntu, or `dtc` with Homebrew.
+
 ```bash
 # 1. Rust formatting, clippy, workspace tests, and port validation
 cargo fmt --all -- --check

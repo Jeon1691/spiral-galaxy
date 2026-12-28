@@ -6,6 +6,8 @@ This directory holds the declarative port profile, Device Tree, kernel patches, 
 
 See [`docs/G988N-QUALIFICATION-20261224.md`](../../../docs/G988N-QUALIFICATION-20261224.md) for the complete physical bring-up and B1–B3 qualification report, and [`docs/G988N-PREFLIGHT.md`](../../../docs/G988N-PREFLIGHT.md) for the read-only preflight inventory.
 
+The [opt-in PCIe2 lab](kernel/pcie2/README.md) checks the separate r14c GIC MSI routing and SDX55M board overlay offline. The standard board build keeps PCIe2 disabled.
+
 ## Hardware Profile Summary
 
 - **SoC & Memory**: Qualcomm Snapdragon 865 (`SM8250` / `kona`), 12 GiB RAM (`11.8 GiB` usable; exact stock `live-fdt` reserved-memory carveouts preserved in [`kernel/patches/sm8250-samsung-z3q.dts`](kernel/patches/sm8250-samsung-z3q.dts)).
