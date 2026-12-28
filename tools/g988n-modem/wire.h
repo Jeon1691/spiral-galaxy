@@ -10,7 +10,8 @@
 enum query { MODE, REGISTRATION, SLOT, PLATFORM, SOFTWARE, QUERY_COUNT };
 static const struct {
     const char *label;
-    uint8_t service, message;
+    uint8_t service;
+    uint8_t message;
 } queries[] = {
     [MODE]         = {"DMS mode",         2, 0x2d},
     [REGISTRATION] = {"NAS registration", 3, 0x24},
@@ -21,7 +22,8 @@ static const struct {
 
 struct directory {
     unsigned count;
-    uint32_t node, port[QUERY_COUNT];
+    uint32_t node;
+    uint32_t port[QUERY_COUNT];
 };
 
 // Reject ambiguous or split routes before sending anything to a remote node.
@@ -82,7 +84,8 @@ static bool fields(const uint8_t *p, size_t n, struct tlv t[256])
     while (n) {
         if (n < 3)
             return false;
-        unsigned tag = p[0], len = word(p + 1);
+        unsigned tag = p[0];
+        unsigned len = word(p + 1);
         if (len > n - 3 || t[tag].data)
             return false;
         t[tag] = (struct tlv){p + 3, len};
@@ -169,12 +172,12 @@ static enum progress consume(enum query q, struct answer *a, const uint8_t *buf,
         return a->state ? READY : MORE;
 
     const uint8_t *v = t[1].data;
-    if (q == MODE && t[1].len == 1 && v[0] < sizeof(modes) / sizeof(*modes))
+    if (q == MODE && t[1].len == 1 && v[0] < sizeof(modes) / sizeof(modes[0]))
         a->state = modes[v[0]];
     else if (q == MODE && t[1].len == 1 && v[0] == 0xff)
         a->state = "unknown";
     else if (q == REGISTRATION && t[1].len >= 5 && t[1].len == 5u + v[4] &&
-             v[0] < sizeof(registration) / sizeof(*registration))
+             v[0] < sizeof(registration) / sizeof(registration[0]))
         a->state = registration[v[0]];
     else if (q == SLOT && cards(t[16]))
         a->state = card[t[16].data[9]];
