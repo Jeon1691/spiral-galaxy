@@ -7,11 +7,11 @@ import os
 import re
 import selectors
 import signal
+import sys
 import subprocess
 import time
 from pathlib import Path
 
-GATEWAY = "10.45.0.1"
 INTERFACE = "tun_srsue"
 
 
@@ -36,18 +36,18 @@ def wait_for_session(stream, start, result):
     return "timeout"
 
 
-def probe(result):
+def probe(result, gateway):
     # Refuse a local shortcut to the UPF or any route outside the UE tunnel.
     route = subprocess.run(
-        ["ip", "-4", "route", "get", GATEWAY], capture_output=True, text=True, timeout=2
+        ["ip", "-4", "route", "get", gateway], capture_output=True, text=True, timeout=2
     )
-    if route.returncode or not route.stdout.startswith(f"{GATEWAY} dev {INTERFACE} src 10.45."):
+    if route.returncode or not route.stdout.startswith(f"{gateway} dev {INTERFACE} src 10.45."):
         return "ip"
     ping = subprocess.run(
-        ["ping", "-I", INTERFACE, "-c", "5", "-i", "0.2", "-W", "2", GATEWAY],
+        ["ping", "-I", INTERFACE, "-c", "5", "-i", "0.2", "-W", "2", gateway],
         capture_output=True, text=True, timeout=5, env={**os.environ, "LC_ALL": "C"},
     )
-    counts = re.search(r"(\d+) packets transmitted, (\d+) received", ping.stdout)
+    counts = re.search(r"^(\d{1,3}) packets transmitted, (\d{1,3}) received\b", ping.stdout, re.MULTILINE)
     if counts:
         result["ping_sent"], result["ping_received"] = map(int, counts.groups())
     return None if result["ping_sent"] == result["ping_received"] == 5 else "ping"
@@ -73,7 +73,7 @@ def stop_ue(ue, result):
     result["peak_rss_kib"] = usage.ru_maxrss
 
 
-def trial():
+def trial(gateway):
     result = {
         "ue": "srsue", "profile": "n3-fdd", "registered": False, "ip_assigned": False,
         "ping_sent": 0, "ping_received": 0, "cpu_ms": None, "peak_rss_kib": None,
@@ -88,7 +88,7 @@ def trial():
             try:
                 result["error"] = wait_for_session(ue.stdout, start, result)
                 if result["error"] is None:
-                    result["error"] = probe(result)
+                    result["error"] = probe(result, gateway)
             finally:
                 stop_ue(ue, result)
     except subprocess.TimeoutExpired:
@@ -100,4 +100,4 @@ def trial():
 
 
 if __name__ == "__main__":
-    print(json.dumps(trial()))
+    print(json.dumps(trial(sys.argv[1])))

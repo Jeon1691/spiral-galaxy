@@ -10,6 +10,7 @@ for zone in /sys/class/thermal/thermal_zone*; do
     case "$(<"$zone/type")" in
         cpu*-thermal) zones+=("$zone/temp") ;;
         max170xx_battery) battery="$zone/temp" ;;
+        *) continue ;;
     esac
 done
 if (( ${#zones[@]} == 0 )) || [[ ! -r "$battery" ]]; then
@@ -17,16 +18,16 @@ if (( ${#zones[@]} == 0 )) || [[ ! -r "$battery" ]]; then
     exit 1
 fi
 sample() {
-    local now _ sensor temp peak=-100000 hwm=0
+    local now _ sensor temp peak=-100000 hwm=0 tracked_pid=${1:-}
     read -r now _ </proc/uptime
     for sensor in "${zones[@]}"; do
         temp=$(<"$sensor")
         if (( temp > peak )); then peak=$temp; fi
     done
-    if [[ -n "${1:-}" && -r /proc/$1/status ]]; then
+    if [[ -n "$tracked_pid" && -r /proc/$tracked_pid/status ]]; then
         while read -r key value _; do
             if [[ "$key" == VmHWM: ]]; then hwm=$value; break; fi
-        done <"/proc/$1/status" || :
+        done <"/proc/$tracked_pid/status" || :
     fi
     printf 'SAMPLE %s %d %d %d\n' "$now" "$peak" "$(<"$battery")" "$hwm"
 }

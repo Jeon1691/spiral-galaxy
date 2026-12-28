@@ -13,6 +13,7 @@ dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 out=$(CDPATH='' cd -- "$2" && pwd -P)
 image=gradiant/open5gs:2.7.2
 label="org.spiralgalaxy.nrwave=$name"
+gateway=$(cat "$dir/ue-gateway.cidr")
 umask 077
 
 # Only the disposable TUN setup process gets NET_ADMIN. Network functions run
@@ -32,10 +33,10 @@ trap 'exit 1' HUP INT TERM
 
 docker run --pull=never --rm --network "container:$anchor" --user 0 \
     --cap-drop ALL --cap-add NET_ADMIN --device /dev/net/tun \
-    --entrypoint /bin/sh "$image" -ec '
+    --env UE_GATEWAY="$gateway" --entrypoint /bin/sh "$image" -ec '
         test -r /proc/net/sctp/eps || { echo "Linux SCTP required" >&2; exit 1; }
         ip tuntap add dev ogstun mode tun user open5gs
-        ip addr add 10.45.0.1/16 dev ogstun
+        ip addr add "$UE_GATEWAY" dev ogstun
         ip link set ogstun up
     '
 
@@ -58,6 +59,6 @@ docker exec "$anchor" timeout 45 sh -ec '
 # Retain only a readiness receipt. Raw Docker logs stay in the disposable lab.
 stage="receipt creation"
 receipt=$(mktemp "$out/core-ready.XXXXXXXX")
-echo "NRWAVE_CORE_READY amf=127.0.0.5 upf=127.0.0.7 gateway=10.45.0.1" >"$receipt"
+echo "NRWAVE_CORE_READY amf=127.0.0.5 upf=127.0.0.7 gateway=${gateway%/*}" >"$receipt"
 cat "$receipt"
 trap - EXIT HUP INT TERM

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import secrets
 import signal
@@ -22,7 +23,15 @@ except ImportError:
     from nrwave_benchmark import MIN_TRIALS, analyze_directory, validate_trial
 
 LAB = Path(__file__).resolve().parents[1] / "profiles/nrwave-lab"
+UPF = ipaddress.IPv4Interface((LAB / "core/ue-gateway.cidr").read_text(encoding="ascii").strip())
+if not UPF.is_private or UPF.network.prefixlen != 16 or UPF.ip != UPF.network[1]:
+    raise ValueError("Expected the first host of a private lab /16")
+GATEWAY = str(UPF.ip)
 IMAGE = "spiral-ran-arm64:ocudu-dd68007"
+# Use a dedicated non-root scratch mount for transient synthetic SIM data.
+UE_SCRATCH = ["--user", "1000:1000", "--env", "TMPDIR=/run/nrwave",
+              "--tmpfs", "/run/nrwave:mode=0700,uid=1000,gid=1000,size=1m,noexec,nosuid,nodev"]
+GNB_LOG = "/run/nrwave/gnb.log"
 BASE = ["run", "--pull=never", "--cap-drop", "ALL", "--ulimit", "core=0"]
 MOUNT = ["--mount", f"type=bind,src={LAB},dst=/lab,readonly"]
 
@@ -89,6 +98,7 @@ def station(name, iq, reference, *, config=None):
         cfg = "/cell.yaml"
         iq = [*iq, *binary(config, cfg)]
     container = docker(*BASE, "-d", "--network", f"container:{name}", "--user", "0",
+                       "--tmpfs", "/run/nrwave:mode=0700,size=64m,noexec,nosuid,nodev",
                        *MOUNT, *iq, "--entrypoint", "stdbuf", IMAGE, "-oL", "gnb", "-c", cfg)
     try:
         for _ in range(55):
@@ -108,11 +118,11 @@ def measure(name, build, iq, reference):
                 "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW", *iq]
         script = "/lab/reference/trial.py"
     else:
-        opts = ["--network", f"container:{name}", "--read-only", "--tmpfs", "/tmp",
+        opts = ["--network", f"container:{name}", "--read-only", *UE_SCRATCH,
                 *binary(build / "nr-ue", "/nr-ue")]
         script = "/lab/trial.py"
     ue = docker("create", "--pull=never", "--cap-drop", "ALL", "--ulimit", "core=0",
-                *opts, *MOUNT, "--entrypoint", "python3", IMAGE, "-B", script)
+                *opts, *MOUNT, "--entrypoint", "python3", IMAGE, "-B", script, GATEWAY)
     try:
         row = json.loads(docker("start", "-a", ue, timeout=45))
     finally:

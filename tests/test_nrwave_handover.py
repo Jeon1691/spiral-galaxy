@@ -39,6 +39,11 @@ class HandoverTests(unittest.TestCase):
         self.assertEqual(result["drained_samples"], 128)
         self.assertNotIn("0x4602", str(result))
 
+    def test_repeated_assignment_with_extra_whitespace_still_rejected(self):
+        trace = TRACE.replace("303 ms", "205 ms\tNetwork(Online([10, 45, 0, 3]))\n303 ms")
+        with self.assertRaises(ValueError):
+            move.evaluate(trace, SOURCE, TARGET, 1)
+
     def test_rejects_registration_change_or_wrong_final_state(self):
         for trace in (
             TRACE.replace("303 ms  sent 0", "215 ms  Network(Online([10, 45, 0, 3]))\n303 ms  sent 0"),
@@ -64,16 +69,17 @@ class HandoverTests(unittest.TestCase):
                 move.evaluate(TRACE, source, target, 1)
 
     def test_trigger_and_in_flight_reply_do_not_prove_arrival(self):
-        with self.assertRaises(ValueError):
-            move.evaluate(TRACE.replace("1343 ms  ping 2 came back after 40 ms", ""), SOURCE, TARGET, 1)
-        with self.assertRaises(ValueError):
-            move.evaluate(TRACE.replace("Moved { offset_hz: -48, advance: 0 }", ""), SOURCE, TARGET, 1)
+        for missing in ("1343 ms  ping 2 came back after 40 ms", "Moved { offset_hz: -48, advance: 0 }"):
+            incomplete = TRACE.replace(missing, "")
+            with self.assertRaises(ValueError):
+                move.evaluate(incomplete, SOURCE, TARGET, 1)
 
     def test_rejects_duplicate_ping_wrong_pci_and_inconsistent_slot_times(self):
         for key, new in (("ping 2", "ping 1"), ("sent 2 on pci 2", "sent 2 on pci 1"),
                          ("1303 ms", "1205 ms"), ("40 ms", "41 ms"), ("3 pings sent", "4 pings sent")):
+            malformed = TRACE.replace(key, new)
             with self.assertRaises(ValueError):
-                move.evaluate(TRACE.replace(key, new), SOURCE, TARGET, 1)
+                move.evaluate(malformed, SOURCE, TARGET, 1)
 
     def test_virtual_cell_pair(self):
         for pci, local, remote, port in ((1, 6733825, 6750210, 4556), (2, 6750210, 6733825, 4566)):

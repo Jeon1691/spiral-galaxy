@@ -90,7 +90,8 @@ class MultiUETests(unittest.TestCase):
             self.assertFalse(multi.evaluate(rows, 0, 2, sessions())["passed"], field)
 
     def test_reject_ambiguous_or_out_of_pool_session(self):
-        for log in (sessions("10.45.0.1"), sessions("10.46.0.2"), sessions() + sessions("10.45.0.4")):
+        for log in (sessions("10.45.0.0"), sessions("10.45.0.1"), sessions("10.45.255.255"),
+                    sessions("10.46.0.2"), sessions() + sessions("10.45.0.4")):
             with self.assertRaises(ValueError):
                 multi.session_ips(log)
 
@@ -103,6 +104,8 @@ class MultiUETests(unittest.TestCase):
             create, _, cleanup = [call.args for call in docker.call_args_list]
             self.assertIn("container:test-core", create)
             self.assertIn("--read-only", create)
+            self.assertEqual(create[-1], multi.lab.GATEWAY)
+            self.assertIn("TMPDIR=/run/nrwave", create)
             self.assertNotIn("--cap-add", create)
             self.assertEqual(cleanup, ("rm", "-fv", "pair-id"))
 

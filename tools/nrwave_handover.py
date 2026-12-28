@@ -19,6 +19,16 @@ except ImportError:
     import run_nrwave_lab as lab
 
 
+MOVE_EXECUTABLE = "/nr-move"
+STAGES = (
+    ("registered", r"Network\(Registered\)"),
+    ("online", r"Network\(Online\(\[10, 45, 0, 2\]\)\)"),
+    ("trigger", r'moved; the base station says Ok\(.*trigger_handover.*'),
+    ("moving", r"Moving\(2\)"),
+    ("moved", r"Moved \{.*\}"),
+)
+
+
 def cell_config(pci):
     """Derive both cells from the measured profile, never the general RF lab."""
     if pci not in (1, 2):
@@ -64,10 +74,70 @@ cu_cp:
 
 
 def check_ngap(log, expected):
-    messages = re.findall(r"\[NGAP +\].*? (Tx|Rx) PDU[^\n]*?: (Handover\w+)$", log, re.M)
+    messages = []
+    for line in log.splitlines():
+        if not re.search(r"\[NGAP +\]", line):
+            continue
+        head, _, message = line.rpartition(": ")
+        direction = re.search(r"\b(Tx|Rx) PDU\b", head)
+        if direction and re.fullmatch(r"Handover\w+", message):
+            messages.append((direction[1], message))
     if messages != expected:
         raise ValueError("Missing or unexpected NGAP handover sequence")
     return [message for _, message in messages]
+
+
+def timed_events(trace):
+    previous = -1
+    for raw in trace.splitlines():
+        fields = raw.split(maxsplit=2)
+        if len(fields) != 3 or fields[1] != "ms" or not fields[0].isdecimal():
+            continue
+        slot = int(fields[0])
+        if slot < previous:
+            raise ValueError("Out-of-order UE trace")
+        previous = slot
+        yield slot, fields[2].rstrip()
+
+
+def record_stage(events, slot, event):
+    if event in ("Released", "Lost"):
+        raise ValueError("Lost UE session")
+    for name, pattern in STAGES:
+        if re.fullmatch(pattern, event):
+            if name in events or name != STAGES[len(events)][0]:
+                raise ValueError("Unexpected UE transition")
+            events[name] = slot
+            return
+    if event.startswith(("Network(", "Moving", "Moved", "moved;")):
+        raise ValueError("Unexpected UE state or IP assignment")
+
+
+def record_probe(events, sent, slot, probe):
+    index, pci = int(probe[1]), int(probe[2])
+    expected_pci = 2 if "moved" in events else 1
+    if index != len(sent) or "online" not in events or pci != expected_pci:
+        raise ValueError("Unexpected sending cell or probe index")
+    sent[index] = (slot, pci)
+
+
+def read_traffic(trace):
+    events, sent, replies = {}, {}, {}
+    for slot, event in timed_events(trace):
+        if probe := re.fullmatch(r"sent (\d+) on pci ([12])", event):
+            record_probe(events, sent, slot, probe)
+        elif pong := re.fullmatch(r"ping (\d+) came back after (\d+) ms", event):
+            index = int(pong[1])
+            if index in replies or index not in sent or slot - sent[index][0] != int(pong[2]):
+                raise ValueError("Duplicate, unknown or mistimed response")
+            replies[index] = slot
+        else:
+            record_stage(events, slot, event)
+    if len(events) != len(STAGES):
+        raise ValueError("Missing UE handover")
+    if re.findall(r"^(\d+) pings sent;", trace, re.M) != [str(len(sent))]:
+        raise ValueError("Incomplete ping trace")
+    return events, sent, replies
 
 
 def evaluate(trace, source, target, delta):
@@ -81,61 +151,19 @@ def evaluate(trace, source, target, delta):
         "target": check_ngap(target, [("Rx", "HandoverRequest"), ("Tx", "HandoverRequestAcknowledge"),
                                       ("Tx", "HandoverNotify")]),
     }
-    stages = (
-        ("registered", r"Network\(Registered\)"),
-        ("online", r"Network\(Online\(\[10, 45, 0, 2\]\)\)"),
-        ("trigger", r'moved; the base station says Ok\(.*trigger_handover.*'),
-        ("moving", r"Moving\(2\)"),
-        ("moved", r"Moved \{.*\}"),
-    )
-    events, sent, replies = {}, {}, {}
-    previous = -1
-    for raw in trace.splitlines():
-        line = re.fullmatch(r"\s*(\d+) ms\s+(.+)", raw)
-        if not line:
-            continue
-        slot, event = int(line[1]), line[2]
-        if slot < previous:
-            raise ValueError("Out-of-order UE trace")
-        previous = slot
-        if event in ("Released", "Lost"):
-            raise ValueError("Lost UE session")
-        for name, pattern in stages:
-            if re.fullmatch(pattern, event):
-                if name in events or name != stages[len(events)][0]:
-                    raise ValueError("Unexpected UE transition")
-                events[name] = slot
-                break
-        else:
-            if event.startswith(("Network(", "Moving", "Moved", "moved;")):
-                raise ValueError("Unexpected UE state or IP assignment")
-        if probe := re.fullmatch(r"sent (\d+) on pci ([12])", event):
-            index, pci = int(probe[1]), int(probe[2])
-            if index != len(sent) or "online" not in events or pci != (2 if "moved" in events else 1):
-                raise ValueError("Unexpected sending cell or probe index")
-            sent[index] = (slot, pci)
-        if pong := re.fullmatch(r"ping (\d+) came back after (\d+) ms", event):
-            index = int(pong[1])
-            if index in replies or index not in sent or slot - sent[index][0] != int(pong[2]):
-                raise ValueError("Duplicate, unknown or mistimed response")
-            replies[index] = slot
-    times = list(events.values())
-    if len(times) != len(stages) or times != sorted(times):
-        raise ValueError("Missing or out-of-order UE handover")
-    budgets = re.findall(r"^(\d+) pings sent;", trace, re.M)
-    if budgets != [str(len(sent))]:
-        raise ValueError("Incomplete ping trace")
+    events, sent, replies = read_traffic(trace)
     pre = [t for i, t in replies.items() if sent[i][1] == 1 and t < events["trigger"]]
     post = [t for i, t in replies.items() if sent[i][1] == 2]
     if not pre or not post:
         raise ValueError("Need confirmed traffic before and after the move")
     drains = re.findall(r"^uplink drain samples (\d+)$", trace, re.M)
-    return dict(profile="n53-tdd", source_pci=1, target_pci=2, same_ip=True,
-                drained_samples=sum(map(int, drains)),
-                amf_registrations=delta, ngap=ngap, ue_slot_ms=events,
-                ping_sent=len(sent), ping_received=len(replies), before_trigger=len(pre),
-                sent_and_received_on_target=len(post), in_flight=len(replies) - len(pre) - len(post),
-                first_target_reply_slot_ms=min(post))
+    return {
+        "profile": "n53-tdd", "source_pci": 1, "target_pci": 2, "same_ip": True,
+        "drained_samples": sum(map(int, drains)), "amf_registrations": delta, "ngap": ngap,
+        "ue_slot_ms": events, "ping_sent": len(sent), "ping_received": len(replies),
+        "before_trigger": len(pre), "sent_and_received_on_target": len(post),
+        "in_flight": len(replies) - len(pre) - len(post), "first_target_reply_slot_ms": min(post),
+    }
 
 
 def exchange(name, build, work):
@@ -147,10 +175,10 @@ def exchange(name, build, work):
         print(*(cfg["usim"][key] for key in ("imsi", "k", "opc")), file=f)
     ue = lab.docker("create", "--pull=never", "--cap-drop", "ALL", "--read-only",
                     "--ulimit", "core=0", "--network", f"container:{name}",
-                    *lab.binary(build / "nr-move", "/nr-move"), *lab.binary(card, "/test.sim"),
-                    "--entrypoint", "/nr-move", lab.IMAGE, "move",
+                    *lab.binary(build / "nr-move", MOVE_EXECUTABLE), *lab.binary(card, "/test.sim"),
+                    "--entrypoint", MOVE_EXECUTABLE, lab.IMAGE, "move",
                     "127.0.0.1:4556", "127.0.0.1:4557", "127.0.0.1:4566", "127.0.0.1:4567",
-                    "-10", "2489000000", "/test.sim", "10.45.0.1", "127.0.0.1:8001")
+                    "-10", "2489000000", "/test.sim", lab.GATEWAY, "127.0.0.1:8001")
     try:
         return lab.docker("start", "-a", ue, timeout=110)
     finally:
@@ -167,7 +195,7 @@ def handover(build):
                 lab.station(name, [], False, config=work / "2.yaml") as target:
             trace = exchange(name, build, work)
             delta = lab.registrations(name) - before
-            logs = [lab.docker("exec", cell, "grep", "Handover", "/tmp/nrwave-gnb.log")
+            logs = [lab.docker("exec", cell, "grep", "Handover", lab.GNB_LOG)
                     for cell in (source, target)]
             result = evaluate(trace, *logs, delta)
             # Only keep the normalized UE milestones understood by the observatory.
@@ -186,7 +214,7 @@ def main():
     signal.signal(signal.SIGTERM, lab.interrupt)
     try:
         build = lab.sanitize_cli_path(args.build, must_exist=True)
-        lab.binary(build / "nr-move", "/nr-move")
+        lab.binary(build / "nr-move", MOVE_EXECUTABLE)
         out = lab.sanitize_cli_path(args.out)
         out.mkdir(parents=True, mode=0o700, exist_ok=False)
         result, lines = handover(build)

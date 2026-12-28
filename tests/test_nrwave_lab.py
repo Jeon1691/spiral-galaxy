@@ -84,8 +84,8 @@ class NrwaveLabTests(unittest.TestCase):
         timeout = subprocess.TimeoutExpired("trial", 45)
         with patch.object(lab, "docker", side_effect=[
                 "volume-id", "gnb-id", "gNB started", "ue-id", timeout, "", "", ""]) as docker:
-            with self.assertRaises(subprocess.TimeoutExpired):
-                with lab.iq_socket(True) as iq, lab.station("isolated", iq, True):
+            with lab.iq_socket(True) as iq, lab.station("isolated", iq, True):
+                with self.assertRaises(subprocess.TimeoutExpired):
                     lab.measure("isolated", None, iq, True)
             calls = [call.args for call in docker.call_args_list]
             self.assertEqual(calls[-3:], [("rm", "-fv", "ue-id"), ("rm", "-fv", "gnb-id"),
@@ -95,11 +95,35 @@ class NrwaveLabTests(unittest.TestCase):
             self.assertEqual(ue[ue.index("--network") + 1], "none")
             self.assertNotIn("--privileged", ue)
 
+    def test_rust_ue_uses_private_scratch_and_the_core_gateway(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                lab, "docker", side_effect=["ue-id", json.dumps(attached()), ""]) as docker:
+            (Path(tmp) / "nr-ue").touch()
+            lab.measure("test-core", Path(tmp), [], False)
+            create = docker.call_args_list[0].args
+            self.assertEqual(create[-1], lab.GATEWAY)
+            self.assertEqual(create[create.index("--user") + 1], "1000:1000")
+            self.assertIn("TMPDIR=/run/nrwave", create)
+            mount = create[create.index("--tmpfs") + 1]
+            for option in ("mode=0700", "uid=1000", "gid=1000", "noexec", "nosuid", "nodev"):
+                self.assertIn(option, mount)
+            self.assertIn("--read-only", create)
+            self.assertIn("container:test-core", create)
+
+    def test_reference_counts_only_a_complete_iputils_summary(self):
+        probe = runpy.run_path(str(lab.LAB / "reference/trial.py"))["probe"]
+        route = SimpleNamespace(returncode=0, stdout=f"{lab.GATEWAY} dev tun_srsue src 10.45.0.2")
+        for prefix, expected in [("", None), ("9" * 50000, "ping")]:
+            line = prefix + "5 packets transmitted, 5 received, 0% packet loss"
+            with patch("subprocess.run", side_effect=[route, SimpleNamespace(stdout=line)]):
+                row = {"ping_sent": 0, "ping_received": 0}
+                self.assertEqual(probe(row, lab.GATEWAY), expected)
+
     def test_srsue_refuses_local_gateway(self):
         probe = runpy.run_path(str(lab.LAB / "reference/trial.py"))["probe"]
         route = SimpleNamespace(returncode=0, stdout="local 10.45.0.1 dev lo src 10.45.0.1")
         with patch("subprocess.run", return_value=route) as call:
-            self.assertEqual(probe({}), "ip")
+            self.assertEqual(probe({}, lab.GATEWAY), "ip")
             self.assertEqual(call.call_count, 1)
 
 

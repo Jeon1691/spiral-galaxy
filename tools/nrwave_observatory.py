@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 import re
@@ -59,13 +61,18 @@ def timed_event(ms: int, message: str) -> dict | None:
     return {"ms": ms, "event": name} if name else None
 
 
-def read_trace(path: Path) -> dict:
-    """One invocation per file. A relay can print the same observations twice."""
+def trace_source(path: Path) -> Path:
     if path.is_symlink():
         raise ValueError("Expected a regular trace file")
     source = sanitize_cli_path(path, must_exist=True)
     if not source.is_file() or source.stat().st_size > 4 * 1024 * 1024:
         raise ValueError("Expected a regular trace up to 4 MiB")
+    return source
+
+
+def read_trace(path: Path) -> dict:
+    """One invocation per file. A relay can print the same observations twice."""
+    source = trace_source(path)
     stages = {}
     events = {}
     with source.open(encoding="utf-8") as stream:
@@ -100,7 +107,7 @@ def collect(source: Path, traces: list[Path]) -> dict:
         groups[row["ue"], row["profile"]].append(row)
     if not groups:
         raise ValueError("No JSON trials found")
-    if len(set(path.resolve() for path in traces)) != len(traces):
+    if len({path.resolve() for path in traces}) != len(traces):
         raise ValueError("Duplicate trace path")
     return {
         "groups": [{**_summarize(rows), "trials": rows} for _, rows in sorted(groups.items())],
@@ -164,10 +171,27 @@ def publish(directory: Path, text: str) -> None:
             path.unlink(missing_ok=True)
 
 
+def dashboard(data: str) -> str:
+    """Allow exactly the trusted template code. Trial data never enters the hash allowlist."""
+    html = TEMPLATE.read_text(encoding="utf-8")
+    for tag in ("script", "style"):
+        opening = f"<{tag}>"
+        directive = f"{tag}-src 'none'"
+        if html.count(opening) != 1 or html.count(directive) != 1:
+            raise ValueError("Unexpected dashboard template structure")
+        body, closing, _ = html.partition(opening)[2].partition(f"</{tag}>")
+        if not body or not closing:
+            raise ValueError("Missing dashboard asset")
+        digest = hashlib.sha256(body.encode("utf-8")).digest()
+        token = base64.b64encode(digest).decode("ascii")
+        html = html.replace(directive, f"{tag}-src 'sha256-{token}'")
+    return html.replace("/*REPORT*/", data)
+
+
 def generate(source: Path, output: Path, traces: list[Path], collector: Path | None = None) -> None:
     report = collect(source, traces)
     data = json.dumps(report, allow_nan=False, separators=(",", ":")).replace("<", r"\u003c")
-    html = TEMPLATE.read_text(encoding="utf-8").replace("/*REPORT*/", data)
+    html = dashboard(data)
     metrics = prometheus(report)
     out = sanitize_cli_path(output)
     out.mkdir(mode=0o700, parents=True, exist_ok=False)

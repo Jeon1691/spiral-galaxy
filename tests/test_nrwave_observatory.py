@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
+import base64
+import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -61,6 +64,20 @@ class ObservatoryTests(unittest.TestCase):
             content = artifact.read_text(encoding="utf-8")
             for token in ("private-source", "private.example", "999999", "10, 45", "/*REPORT*/"):
                 self.assertNotIn(token, content)
+
+    def test_dashboard_permits_only_the_trusted_code_and_style(self):
+        self.trial()
+        obs.generate(self.source, self.out, [])
+        html = (self.out / "index.html").read_text(encoding="utf-8")
+        policy = re.search(r'Content-Security-Policy" content="([^"]+)"', html)[1]
+        self.assertIn("default-src 'none'", policy)
+        self.assertNotIn("unsafe-inline", policy)
+        for tag in ("script", "style"):
+            body = html.split(f"<{tag}>")[1].split(f"</{tag}>")[0]
+            digest = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+            self.assertIn(f"{tag}-src 'sha256-{digest}'", policy.split("; "))
+        self.assertIn('<output id="detail">', html)
+        self.assertIn('<h2 id="attempts">Benchmark trials</h2>', html)
 
     def test_profile_isolation_units_targets_and_missing_measurements(self):
         for number in range(30):

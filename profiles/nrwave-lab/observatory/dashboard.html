@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'none'; script-src 'none'; base-uri 'none'; form-action 'none'">
 <title>SpiralGalaxy · 5G Observatory</title>
 <style>
 :root{--navy:#122b42;--blue:#2162bb;--teal:#04756c;--line:#d9e2ea;--ink:#152e43;--dim:#516579;--warn:#ae4616}
@@ -39,7 +39,7 @@ section{background:white;border:1px solid var(--line);border-radius:12px;padding
 #bars .warning i{background:var(--warn)}
 #bars .warning{color:var(--warn);font-weight:bold}
 #bars .missing i{background:repeating-linear-gradient(135deg,var(--dim) 0 2px,transparent 2px 4px)}
-#detail{margin:12px 0;background:#eff5fb;border-radius:6px;padding:13px;font-weight:500;font-size:14px;overflow-wrap:anywhere}
+#detail{display:block;margin:12px 0;background:#eff5fb;border-radius:6px;padding:13px;font-weight:500;font-size:14px;overflow-wrap:anywhere}
 #traceIntro{margin:10px 0 15px}
 #stages{display:flex;gap:8px;flex-wrap:wrap}
 .stage{background:#e8f4f2;color:#0b645d;font-size:14px;border-radius:5px;padding:8px 14px}
@@ -63,11 +63,11 @@ footer{font-size:13px;color:var(--dim)}
 <div class="row"><h1>5G Observatory</h1><label>UE profile <select id="profile"></select></label></div>
 <p id="scope"></p>
 <section aria-label="Benchmark">
-<div class="row"><h2 id="attempts"></h2><div id="verdict"></div></div>
+<div class="row"><h2 id="attempts">Benchmark trials</h2><div id="verdict"></div></div>
 <div id="metrics"></div>
 <div class="row"><strong>Time to IPv4 · wall clock</strong><small id="range"></small></div>
 <div id="plot"><div id="bars"></div></div>
-<div id="detail" role="status"></div>
+<output id="detail"></output>
 <p>Select a trial to inspect its measurements. Orange marks an error or missing reply. Stripes indicate unavailable timing.</p>
 </section>
 <section aria-label="Separate protocol captures">
@@ -100,8 +100,13 @@ function showMetrics(g) {
     byId("attempts").textContent = count(g.attempts,"benchmark trial");
     const enough = g.attempts >= report.min_trials;
     const verdict = byId("verdict");
-    verdict.className = enough ? (g.targets_met ? "good" : "warn") : "";
-    verdict.textContent = enough ? (g.targets_met ? "Targets met" : "Targets missed") : "Below " + report.min_trials + "-trial minimum";
+    if (enough) {
+        verdict.className = g.targets_met ? "good" : "warn";
+        verdict.textContent = g.targets_met ? "Targets met" : "Targets missed";
+    } else {
+        verdict.className = "";
+        verdict.textContent = "Below " + report.min_trials + "-trial minimum";
+    }
     byId("metrics").replaceChildren();
     stat("With IPv4",g.attached + " / " + g.attempts,g.registered + " registered");
     stat("ICMP replies",g.ping_sent ? g.ping_received + " / " + g.ping_sent : "Unavailable",format(g.ping_loss_pct,"% loss"));

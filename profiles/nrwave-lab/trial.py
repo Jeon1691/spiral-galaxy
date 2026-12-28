@@ -7,6 +7,7 @@ import json
 import re
 import resource
 import signal
+import sys
 import subprocess
 import tempfile
 import time
@@ -15,7 +16,6 @@ from pathlib import Path
 COMMAND = [
     "/nr-ue", "ping", "--gnb", "127.0.0.1:4556", "--listen", "127.0.0.1:4557",
     "--arfcn", "497800", "--ssb-arfcn", "497770", "--zmq-hz", "7680000",
-    "--to", "10.45.0.1",
 ]
 
 
@@ -43,13 +43,15 @@ def expired(*_):
     raise TimeoutError
 
 
-def trial(sim):
-    row = dict(ue="newmodem", profile="n53-tdd", registered=False, ip_assigned=False,
-               ping_sent=0, ping_received=0, attach_ms=None, error="sib1")
+def trial(sim, gateway):
+    row = {
+        "ue": "newmodem", "profile": "n53-tdd", "registered": False, "ip_assigned": False,
+        "ping_sent": 0, "ping_received": 0, "attach_ms": None, "error": "sib1",
+    }
     signal.signal(signal.SIGALRM, expired)
     start = time.monotonic()
     # Only one child is launched by this fresh container process.
-    with subprocess.Popen([*COMMAND, "--sim", sim], stdout=subprocess.PIPE,
+    with subprocess.Popen([*COMMAND, "--to", gateway, "--sim", sim], stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True) as ue:
         signal.alarm(30)
         try:
@@ -74,4 +76,4 @@ if __name__ == "__main__":
     config.read(Path(__file__).parent / "reference/ue.conf")
     with tempfile.NamedTemporaryFile(mode="w") as card:
         print(*(config["usim"][key] for key in ("imsi", "k", "opc")), file=card, flush=True)
-        print(json.dumps(trial(card.name)))
+        print(json.dumps(trial(card.name, sys.argv[1])))

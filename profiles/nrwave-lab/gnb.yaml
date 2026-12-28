@@ -47,6 +47,6 @@ cell_cfg:
   pdsch: { mcs_table: qam64, max_ue_mcs: 4 }
   pusch: { mcs_table: qam64, max_ue_mcs: 4 }
 log:
-  filename: /tmp/nrwave-gnb.log
+  filename: /run/nrwave/gnb.log
   all_level: warning
   hex_max_size: 0

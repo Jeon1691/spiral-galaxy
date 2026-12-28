@@ -140,15 +140,17 @@ class Radio:
         # A UE which already exited contributes silence to the surviving UE.
         return self.attenuate(data.ljust(take, b"\0"))
 
-    def start(self, sim):
+    def start(self, sim, gateway):
         args = ["/nr-ue", "ping", "--gnb", f"127.0.0.1:{self.port}", "--listen",
                 f"127.0.0.1:{self.port + 1}", "--arfcn", "497800", "--ssb-arfcn", "497770",
-                "--zmq-hz", "7680000", "--to", "10.45.0.1", "--sim", str(sim)]
+                "--zmq-hz", "7680000", "--to", gateway, "--sim", str(sim)]
         self.process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 
     def observe(self, start):
-        row = dict(pci=None, registered=False, ipv4=None, online_ms=None, trace=[],
-                   last_reply_ms=None, ping_ids=[], complete=False, released=False)
+        row = {
+            "pci": None, "registered": False, "ipv4": None, "online_ms": None, "trace": [],
+            "last_reply_ms": None, "ping_ids": [], "complete": False, "released": False,
+        }
         with self.process.stdout as stream:
             for line in stream:
                 observe(row, line.strip(), (time.monotonic_ns() - start) // 1_000_000)
@@ -177,7 +179,7 @@ def observe(row, line, elapsed):
         row["released"] = True
 
 
-def run(channel, loss_db):
+def run(channel, loss_db, gateway):
     config = configparser.ConfigParser(interpolation=None)
     config.read("/lab/reference/ue.conf")
     fixture = config["usim"]
@@ -193,7 +195,7 @@ def run(channel, loss_db):
             for index, radio in enumerate(radios):
                 sim = Path(tmp) / f"{index}.sim"
                 sim.write_text(f"{int(fixture['imsi']) + index:015d} {fixture['k']} {fixture['opc']}\n")
-                radio.start(sim)
+                radio.start(sim, gateway)
             observers = [pool.submit(radio.observe, start) for radio in radios]
             jobs = [*observers, pool.submit(downlink, tx, radios, active), pool.submit(uplink, rx, radios, active)]
             finished, pending = wait(jobs, timeout=35, return_when=FIRST_EXCEPTION)
@@ -221,7 +223,7 @@ def main():
         def channel(port, *, listen=False):
             return Channel(stack, api, context, port, listen=listen)
 
-        print(json.dumps(run(channel, int(sys.argv[1]))))
+        print(json.dumps(run(channel, int(sys.argv[1]), sys.argv[2])))
 
 
 if __name__ == "__main__":

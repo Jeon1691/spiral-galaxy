@@ -8,9 +8,10 @@ cd /opt/open5gs/etc/open5gs
 export DB_URI=mongodb://127.0.0.1/open5gs
 start_nf() {
     local nf=$1 ip=$2
+    # Preserve the original URI scheme. Resolve both internal services only on loopback.
     sed -e 's/^  path:$/  file:/; s/^    file: /    path: /' \
         -e "s/dev: eth0/address: 127.0.0.$ip/g" \
-        -e 's|http://nrf:|http://127.0.0.10:|g; s|http://scp:|http://127.0.0.200:|g' \
+        -e 's|://nrf:|://127.0.0.10:|g; s|://scp:|://127.0.0.200:|g' \
         -e 's/address: upf/address: 127.0.0.7/g; s/localhost/127.0.0.1/g' \
         -e 's/mcc: 999/mcc: 001/g; s/mnc: 70/mnc: 01/g; s/tac: 1$/tac: 7/' \
         -e '/^    - subnet: 2001:db8:/,+1d; /freeDiameter:/d; s/enabled: auto/enabled: no/' \
@@ -19,8 +20,8 @@ start_nf() {
 }
 
 wait_sbi() {
-    local deadline=$((SECONDS + 5))
-    until ss -ltn | grep -Fq "127.0.0.$1:7777"; do
+    local endpoint=$1 deadline=$((SECONDS + 5))
+    until ss -ltn | grep -Fq "127.0.0.$endpoint:7777"; do
         (( SECONDS < deadline )) || exit 1
         sleep 0.05
     done

@@ -25,8 +25,8 @@ db.subscribers.insertOne(ue);
 
 def pair(name, build, loss_db):
     ue = lab.docker("create", *lab.BASE[1:], "--network", f"container:{name}", "--read-only",
-                    "--tmpfs", "/tmp", *lab.binary(build / "nr-ue", "/nr-ue"), *lab.MOUNT,
-                    "--entrypoint", "python3", lab.IMAGE, "-B", "/lab/multiue/pair.py", str(loss_db))
+                    *lab.UE_SCRATCH, *lab.binary(build / "nr-ue", "/nr-ue"), *lab.MOUNT,
+                    "--entrypoint", "python3", lab.IMAGE, "-B", "/lab/multiue/pair.py", str(loss_db), lab.GATEWAY)
     try:
         return json.loads(lab.docker("start", "-a", ue, timeout=45))
     finally:
@@ -38,7 +38,8 @@ def session_ips(log):
     result = {}
     for index, ip in re.findall(r"SUPI\[imsi-00101000000000([12])\] DNN\[internet\] IPv4\[([\d.]+)\]", log):
         address = ipaddress.IPv4Address(ip)
-        if address not in ipaddress.IPv4Network("10.45.0.0/16") or ip in {"10.45.0.0", "10.45.0.1", "10.45.255.255"}:
+        pool = lab.UPF.network
+        if address not in pool or address in {pool.network_address, lab.UPF.ip, pool.broadcast_address}:
             raise ValueError("Invalid SMF session address")
         if result.setdefault(int(index), ip) != ip:
             raise ValueError("Multiple SMF addresses for one UE")
@@ -59,8 +60,10 @@ def evaluate(rows, before, after, log):
     if checked:
         overlap = max(0, min(row["last_reply_ms"] for row in rows) - max(row["online_ms"] for row in rows))
     passed = after - before == 2 and len(set(ips.values())) == 2 and overlap > 0
-    return dict(profile="n53-tdd", cells=1, amf_before=before, amf_after=after,
-                overlap_ms=overlap, ues=rows, passed=passed)
+    return {
+        "profile": "n53-tdd", "cells": 1, "amf_before": before, "amf_after": after,
+        "overlap_ms": overlap, "ues": rows, "passed": passed,
+    }
 
 
 def run(build, out, loss_db=0):

@@ -89,8 +89,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libyaml-cpp0.7 \
     libzmq5 \
     lksctp-tools \
-    python3 \
     procps \
+    python3 \
     tcpdump \
     uhd-host \
     usbutils \

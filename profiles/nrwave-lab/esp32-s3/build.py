@@ -58,7 +58,7 @@ def phone_memory(src):
     layout = output(src, "cargo", "+esp", "rustc", "--locked", "-Zbuild-std=core", "--release",
                     "--target-dir", src.parent / "layout", "-p", "nrwave", "--lib", "--target", TARGET,
                     "--features", "esp32s3,small-blocks", "--", "-Zprint-type-sizes")
-    match = re.search(r"^print-type-size type: `phone::Memory`: ([1-9][0-9]*) bytes,", layout, re.MULTILINE)
+    match = re.search(r"^print-type-size type: `phone::Memory`: ([1-9]\d*) bytes,", layout, re.MULTILINE)
     if not match:
         raise ValueError("Missing Xtensa phone::Memory layout")
     return int(match[1])
