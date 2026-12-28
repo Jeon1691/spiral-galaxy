@@ -95,6 +95,12 @@ class NrwaveLabTests(unittest.TestCase):
             self.assertEqual(ue[ue.index("--network") + 1], "none")
             self.assertNotIn("--privileged", ue)
 
+    def test_core_gateway_matches_the_fixed_ue_pool(self):
+        self.assertEqual(lab.GATEWAY, "10.45.0.1")
+        for cidr in ("10.48.0.1/16", "10.45.0.1/24", "10.45.0.2/16"):
+            with self.subTest(cidr=cidr), self.assertRaises(ValueError):
+                lab.lab_gateway(cidr)
+
     def test_rust_ue_uses_private_scratch_and_the_core_gateway(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(
                 lab, "docker", side_effect=["ue-id", json.dumps(attached()), ""]) as docker:

@@ -23,9 +23,18 @@ except ImportError:
     from nrwave_benchmark import MIN_TRIALS, analyze_directory, validate_trial
 
 LAB = Path(__file__).resolve().parents[1] / "profiles/nrwave-lab"
-UPF = ipaddress.IPv4Interface((LAB / "core/ue-gateway.cidr").read_text(encoding="ascii").strip())
-if not UPF.is_private or UPF.network.prefixlen != 16 or UPF.ip != UPF.network[1]:
-    raise ValueError("Expected the first host of a private lab /16")
+
+
+def lab_gateway(cidr: str) -> ipaddress.IPv4Interface:
+    """Keep the Open5GS pool and UE address checks on the same fixed network."""
+    upf = ipaddress.IPv4Interface(cidr)
+    if (not str(upf.ip).startswith("10.45.") or upf.network.prefixlen != 16 or
+            upf.ip != upf.network[1]):
+        raise ValueError("Expected the first host of the Open5GS 10.45/16 pool")
+    return upf
+
+
+UPF = lab_gateway((LAB / "core/ue-gateway.cidr").read_text(encoding="ascii").strip())
 GATEWAY = str(UPF.ip)
 IMAGE = "spiral-ran-arm64:ocudu-dd68007"
 # Use a dedicated non-root scratch mount for transient synthetic SIM data.
